@@ -13,8 +13,8 @@ export default function AcompanhamentoTecnico({farmId,segment,checklists=[],visi
  const [records,setRecords]=useState(null),[period,setPeriod]=useState(mesReferencia),[values,setValues]=useState({}),[busy,setBusy]=useState(false),[editing,setEditing]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[rev,setRev]=useState(0)
  useEffect(()=>{let active=true;if(!fields.length)return;setRecords(null);setError('');request({action:'list',farm_id:farmId}).then(data=>{if(active)setRecords(data.records||[])}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[farmId,segment,rev])
  const existing=records?.find(r=>r.periodo?.slice(0,7)===period)
- const check=[...checklists].sort((a,b)=>String(b.appliedAt||b.applied_at||'').localeCompare(String(a.appliedAt||a.applied_at||'')))[0]
- const lastVisit=[...visits].sort((a,b)=>String(b.visitDate||'').localeCompare(String(a.visitDate||'')))[0]
+ const check=[...checklists].filter(c=>c.segment===segment).sort((a,b)=>String(b.appliedAt||b.applied_at||'').localeCompare(String(a.appliedAt||a.applied_at||'')))[0]
+ const lastVisit=[...visits].filter(v=>!v.pending).sort((a,b)=>String(b.visitDate||'').localeCompare(String(a.visitDate||'')))[0]
  function editMonth(month){setPeriod(month);setValues(records?.find(r=>r.periodo?.slice(0,7)===month)?.dados||{});setNotice('');setError('')}
  async function save(e){e.preventDefault();if(busy||!records)return;setError('');setNotice('');setBusy(true);try{const patch=dadosAlterados(fields,values,existing?.dados);if(!Object.keys(patch).length){setError('Nenhum indicador novo ou alterado.');return}const result=await request({action:'save',farm_id:farmId,periodo:period,dados:patch,expected_updated_at:existing?.updated_at??null});setRecords(old=>[result.record,...old.filter(r=>r.id!==result.record.id)]);setEditing(false);setNotice('Indicadores atualizados na mesma base do Conecta.')}catch(e){setError(e.message)}finally{setBusy(false)}}
  if(!fields.length)return null
