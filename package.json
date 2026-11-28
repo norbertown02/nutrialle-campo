@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node --test tests/store-visit-report.test.mjs && vite build",
+    "build": "node --test tests/store-visit-report.test.mjs && node --test tests/acompanhamento-tecnico.test.mjs && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "node --test tests/client-name.test.mjs"
