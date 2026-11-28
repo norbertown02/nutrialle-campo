@@ -1,3 +1,4 @@
+import StoreVisitReport from './StoreVisitReport.jsx'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -22,6 +23,7 @@ export default function StorePortfolio({ store, farms, visits, checklists, appoi
   const navigate = useNavigate()
   const { user } = useAuth()
   const podeVerEquipe = ['admin', 'gestor', 'gestor_comercial'].includes(user?.role)
+  const [reportOpen,setReportOpen]=useState(false)
   const [remoteActivity, setRemoteActivity] = useState(null)
   const [showLink, setShowLink] = useState(false)
   const [selected, setSelected] = useState('')
@@ -107,6 +109,7 @@ export default function StorePortfolio({ store, farms, visits, checklists, appoi
 
       <div className="store-portfolio__body">
         <div className="store-portfolio__actions">
+          <button type="button" className="store-portfolio__secondary" onClick={()=>setReportOpen(true)}><IconClipboardCheck size={16}/> Relatório de visitas</button>
           <button type="button" onClick={() => navigate('/clientes/novo?loja=' + encodeURIComponent(store.id))}>
             <IconPlus size={17} /> Nova fazenda
           </button>
@@ -181,6 +184,7 @@ export default function StorePortfolio({ store, farms, visits, checklists, appoi
           </div>
         )}
       </div>
+      {reportOpen&&<StoreVisitReport key={store.id} db={supabase} storeId={store.id} onClose={()=>setReportOpen(false)}/>}
     </section>
   )
 }
