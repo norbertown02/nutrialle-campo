@@ -934,7 +934,7 @@ export default function FichaCliente() {
         ) : null}
       </div>
 
-      <AssistenciaCliente key={farm.id} farmId={farm.id} farmName={farm.name} visits={farmVisits}/>
+      <AssistenciaCliente key={farm.id} farmId={farm.id} farmName={farm.name} segment={farm.segment} checklists={farmChecklists} visits={farmVisits}/>
       <div className="section-label">Historico</div>
 
       <div style={{
