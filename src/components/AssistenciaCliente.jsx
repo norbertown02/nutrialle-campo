@@ -1,11 +1,12 @@
 import {useEffect,useState,useRef} from 'react'
 import {supabase} from '../lib/supabase'
 import {useAuth} from '../lib/useAuth'
+import AcompanhamentoTecnico from './AcompanhamentoTecnico'
 import {IconFileText,IconPlus,IconCheck} from '@tabler/icons-react'
 const blank=()=>({key:crypto.randomUUID(),title:'',description:'',responsible:'fazenda',due_on:''})
 const today=()=>new Date().toLocaleDateString('sv-SE')
 const status={pendente:'Pendente',em_andamento:'Em andamento',concluida:'Concluída',cancelada:'Cancelada'}
-export default function AssistenciaCliente({farmId,farmName,visits=[]}){
+export default function AssistenciaCliente({farmId,farmName,segment,checklists=[],visits=[]}){
  const {user}=useAuth(), eligible=user?.profile?.active===true&&['admin','gestor','formulista','nutricionista'].includes(user?.profile?.role)
  const [allowed,setAllowed]=useState(false),[available,setAvailable]=useState(null),[open,setOpen]=useState(false),[reports,setReports]=useState([]),[actions,setActions]=useState([]),[error,setError]=useState(''),[notice,setNotice]=useState(''),[saving,setSaving]=useState(false),[rev,setRev]=useState(0)
  const [visit,setVisit]=useState(''),[date,setDate]=useState(today),[title,setTitle]=useState(''),[positives,setPositives]=useState(''),[attention,setAttention]=useState(''),[recommendations,setRecommendations]=useState(''),[rows,setRows]=useState([])
@@ -20,6 +21,8 @@ export default function AssistenciaCliente({farmId,farmName,visits=[]}){
  <p style={{fontSize:13,color:'var(--text-dim)'}}>Compartilhe relatórios e recomendações com a fazenda. As anotações comerciais de visita não são copiadas.</p>
  {available===false&&<p style={{fontSize:12,color:'var(--text-dim)'}}>Publicação ainda não disponível no servidor.</p>}
  {error&&<p role="alert" style={{color:'var(--red)',fontSize:13}}>{error}</p>}{notice&&<p role="status" style={{color:'var(--green)',fontSize:13}}>{notice}</p>}
+ {allowed&&<AcompanhamentoTecnico key={farmId} farmId={farmId} segment={segment} checklists={checklists} visits={visits}/>}
+ {allowed&&actions.some(a=>a.status==='pendente'||a.status==='em_andamento')&&<small>Antes de publicar um novo atendimento, revise as ações pendentes abaixo.</small>}
  {allowed&&!open&&<button className="btn btn-primary" onClick={()=>setOpen(true)}><IconFileText size={18}/> Publicar relatório técnico</button>}
  {allowed&&open&&<form onSubmit={publish} style={{display:'grid',gap:12}}>
  <label>Visita registrada (opcional)<select value={visit} onChange={e=>changeVisit(e.target.value)}><option value="">Atendimento sem visita vinculada</option>{visits.filter(v=>!v.pending).map(v=><option key={v.id} value={v.id}>{v.visitDate}</option>)}</select></label>
