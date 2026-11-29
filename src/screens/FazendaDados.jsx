@@ -1,11 +1,6 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { IconArrowLeft, IconChartRadar, IconTrendingUp, IconScale } from '@tabler/icons-react'
-import {
-  RadarChart, Radar, PolarGrid, PolarAngleAxis, ResponsiveContainer,
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-  BarChart, Bar, Legend,
-} from 'recharts'
 import { useFarms } from '../lib/useFarms'
 import { useChecklists } from '../lib/useChecklists'
 import { CHECKLIST_TEMPLATES } from '../data/checklists'
@@ -28,27 +23,55 @@ function notaCor(n)  { return n >= 80 ? 'var(--green)' : n >= 60 ? 'var(--amber)
 function notaBg(n)   { return n >= 80 ? 'var(--green-bg)' : n >= 60 ? 'var(--amber-bg)' : 'var(--red-bg)' }
 function notaLabel(n){ return n >= 80 ? 'Ótimo' : n >= 60 ? 'Regular' : 'Atenção' }
 
-const tooltipStyle = {
-  contentStyle: { background: '#1f1f22', border: '1px solid #323236', borderRadius: 10, fontSize: 12, color: '#EDEDEF' },
-  labelStyle: { color: '#9B9C9F' },
+
+// Native SVG charts keep this lazy screen independent of the chart-library bundle.
+const SERIES_COLORS=['#F07D1A','#5B97C8','#8B8D91','#9B7FD4','#5BAE4A','#E0A52E']
+function ScoreChart({data=[],series=[],kind='line',labelKey='data'}){
+ const width=340,height=230,left=30,right=12,top=15,bottom=45,w=width-left-right,h=height-top-bottom
+ const valid=v=>v!=null&&String(v).trim()!==''&&Number.isFinite(Number(v))
+ const value=v=>Math.max(0,Math.min(100,Number(v)))
+ const x=i=>left+(data.length<=1?w/2:i*w/(data.length-1))
+ const y=v=>top+h*(1-value(v)/100)
+ const short=v=>String(v??'').slice(0,12)
+ const colors=series.map((s,i)=>s.color||SERIES_COLORS[i%SERIES_COLORS.length])
+ const cx=width/2,cy=height/2-3,r=70
+ const point=(i,v)=>{const a=-Math.PI/2+i*2*Math.PI/Math.max(1,data.length);return [cx+Math.cos(a)*r*value(v)/100,cy+Math.sin(a)*r*value(v)/100]}
+ const poly=points=>points.map(p=>p.join(',')).join(' ')
+ if(!data.length||!series.some(s=>data.some(d=>valid(d[s.key]))))return <p style={{padding:16,color:'var(--text-faint)'}}>Sem dados suficientes para o gráfico.</p>
+ return <div style={{width:'100%',minWidth:0}}>
+ <svg viewBox={`0 0 ${width} ${height}`} width="100%" role="img" aria-label={kind==='radar'?'Radar de notas':kind==='bar'?'Comparativo de notas':'Evolução de notas'}>
+ {kind==='radar'?<>
+ {[25,50,75,100].map(n=><polygon key={n} points={poly(data.map((_,i)=>point(i,n)))} stroke="var(--line)" fill="none"/>)}
+ {data.map((d,i)=>{const p=point(i,100),a=point(i,100);return <g key={i}><line x1={cx} y1={cy} x2={p[0]} y2={p[1]} stroke="var(--line)"/><text x={cx+(a[0]-cx)*1.22} y={cy+(a[1]-cy)*1.22} textAnchor="middle" dominantBaseline="middle" fontSize="9" fill="var(--text-dim)">{short(d[labelKey])}</text></g>})}
+ {series.map((s,j)=>data.every(d=>valid(d[s.key]))?<polygon key={s.key} points={poly(data.map((d,i)=>point(i,d[s.key])))} stroke={colors[j]} fill={colors[j]} fillOpacity=".10" strokeWidth="1.8"/>:data.map((d,i)=>valid(d[s.key])?<circle key={s.key+i} cx={point(i,d[s.key])[0]} cy={point(i,d[s.key])[1]} r="3" fill={colors[j]}><title>{d[labelKey]} · {s.key}: {d[s.key]}</title></circle>:null))}
+ </>:<>
+ {[0,25,50,75,100].map(n=><g key={n}><line x1={left} x2={width-right} y1={y(n)} y2={y(n)} stroke="var(--line)" strokeDasharray="3 3"/><text x={left-5} y={y(n)+3} textAnchor="end" fontSize="9" fill="var(--text-faint)">{n}</text></g>)}
+ {kind==='bar'?data.map((d,i)=>{const group=w/data.length,bw=Math.min(18,group/(series.length+1));return <g key={i}>{series.map((s,j)=>valid(d[s.key])?<rect key={s.key} x={left+i*group+(group-series.length*bw)/2+j*bw} y={y(d[s.key])} width={Math.max(1,bw-1)} height={top+h-y(d[s.key])} rx="2" fill={colors[j]}><title>{d[labelKey]} · {s.key}: {d[s.key]}</title></rect>:null)}<text x={left+(i+.5)*group} y={height-bottom+13} fontSize="8" textAnchor="middle" fill="var(--text-faint)">{short(d[labelKey])}</text></g>}):<>
+ {series.map((s,j)=><g key={s.key}>{data.map((d,i)=>i>0&&valid(d[s.key])&&valid(data[i-1][s.key])?<line key={i} x1={x(i-1)} x2={x(i)} y1={y(data[i-1][s.key])} y2={y(d[s.key])} stroke={colors[j]} strokeWidth="2"/>:null)}{data.map((d,i)=>valid(d[s.key])?<circle key={i} cx={x(i)} cy={y(d[s.key])} r="3" fill={colors[j]}><title>{d[labelKey]} · {s.key}: {d[s.key]}</title></circle>:null)}</g>)}
+ {data.map((d,i)=>(i===0||i===data.length-1||i%Math.max(1,Math.ceil(data.length/5))===0)?<text key={i} x={x(i)} y={height-bottom+15} textAnchor="middle" fontSize="9" fill="var(--text-faint)">{short(d[labelKey])}</text>:null)}
+ </>}
+ </>}
+ </svg>
+ <div style={{display:'flex',flexWrap:'wrap',gap:10,padding:'0 12px 10px',fontSize:11,color:'var(--text-dim)'}}>{series.map((s,i)=><span key={s.key} style={{display:'inline-flex',alignItems:'center',gap:4}}><i style={{display:'inline-block',width:8,height:8,borderRadius:2,background:colors[i]}}/>{s.key}</span>)}</div>
+ </div>
 }
 
 export default function FazendaDados() {
   const navigate  = useNavigate()
   const { id }    = useParams()
-  const { getFarm, farms } = useFarms()
+  const { getFarm, farms, loading } = useFarms()
   const { getChecklistsByFarm, checklists } = useChecklists()
   const [tabAtiva, setTabAtiva] = useState('resumo')
 
   const fazenda = getFarm(id)
   if (!fazenda) return (
     <div className="content">
-      <div className="empty"><p>Fazenda não encontrada.</p></div>
+      <div className="empty"><p>{loading?'Carregando dados da fazenda…':'Fazenda não encontrada.'}</p></div>
     </div>
   )
 
   // Checklists em ordem cronológica crescente
-  const checks = getChecklistsByFarm(id).slice().reverse()
+  const checks = getChecklistsByFarm(id).filter(c=>c.segment===fazenda.segment).slice().reverse()
   const template    = CHECKLIST_TEMPLATES[fazenda.segment] || []
   const ultimoCheck = checks[checks.length - 1] || null
   const notaGeral   = ultimoCheck?.overallScore ?? null
@@ -78,8 +101,8 @@ export default function FazendaDados() {
 
   // Dados radar
   const radarData = template.map(s => {
-    const obj = { etapa: s.title.split(' ')[0], Fazenda: stageScores[s.stage] ?? 0, Nacional: mediaNac[s.stage] ?? 0 }
-    if (mediaRegGeral !== null) obj['Região'] = mediaRegEtapas[s.stage] ?? 0
+    const obj = { etapa: s.title.split(' ')[0], Fazenda: stageScores[s.stage] ?? null, Nacional: mediaNac[s.stage] ?? null }
+    if (mediaRegGeral !== null) obj['Região'] = mediaRegEtapas[s.stage] ?? null
     return obj
   })
 
@@ -100,8 +123,8 @@ export default function FazendaDados() {
 
   // Comparativo barras
   const comparativo = template.map(s => {
-    const obj = { etapa: s.title.split(' ')[0], Fazenda: stageScores[s.stage] ?? 0, Nacional: mediaNac[s.stage] ?? 0 }
-    if (mediaRegGeral !== null) obj['Região'] = mediaRegEtapas[s.stage] ?? 0
+    const obj = { etapa: s.title.split(' ')[0], Fazenda: stageScores[s.stage] ?? null, Nacional: mediaNac[s.stage] ?? null }
+    if (mediaRegGeral !== null) obj['Região'] = mediaRegEtapas[s.stage] ?? null
     return obj
   })
 
@@ -205,15 +228,7 @@ export default function FazendaDados() {
                     </span>
                   ))}
                 </div>
-                <ResponsiveContainer width="100%" height={240}>
-                  <RadarChart data={radarData}>
-                    <PolarGrid stroke="var(--line)" />
-                    <PolarAngleAxis dataKey="etapa" tick={{ fontSize: 11, fill: 'var(--text-faint)' }} />
-                    <Radar name="Fazenda" dataKey="Fazenda" stroke="var(--orange)" fill="var(--orange)" fillOpacity={0.2} />
-                    {mediaRegGeral !== null && <Radar name="Região" dataKey="Região" stroke="var(--blue)" fill="var(--blue)" fillOpacity={0.1} />}
-                    <Radar name="Nacional" dataKey="Nacional" stroke="var(--text-faint)" fill="none" strokeDasharray="4 3" />
-                  </RadarChart>
-                </ResponsiveContainer>
+                <ScoreChart kind="radar" data={radarData} labelKey="etapa" series={[{key:'Fazenda'},...(mediaRegGeral!==null?[{key:'Região',color:'#5B97C8'}]:[]),{key:'Nacional',color:'#8B8D91'}]}/>
               </div>
             </>
           )}
@@ -228,18 +243,7 @@ export default function FazendaDados() {
                 </div>
               ) : (
                 <div style={{ background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 14, padding: '16px 8px 8px', marginBottom: 20 }}>
-                  <ResponsiveContainer width="100%" height={220}>
-                    <LineChart data={evolGeral} margin={{ top: 4, right: 12, left: -16, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--line-soft)" />
-                      <XAxis dataKey="data" tick={{ fontSize: 11, fill: 'var(--text-faint)' }} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: 'var(--text-faint)' }} />
-                      <Tooltip {...tooltipStyle} />
-                      <Legend wrapperStyle={{ fontSize: 11, color: 'var(--text-dim)' }} />
-                      <Line type="monotone" dataKey="Fazenda" stroke="var(--orange)" strokeWidth={2.5} dot={{ r: 4, fill: 'var(--orange)' }} />
-                      {mediaRegGeral !== null && <Line type="monotone" dataKey="Região" stroke="var(--blue)" strokeWidth={1.5} strokeDasharray="4 3" dot={false} />}
-                      <Line type="monotone" dataKey="Nacional" stroke="var(--text-faint)" strokeWidth={1.5} strokeDasharray="4 3" dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
+                  <ScoreChart data={evolGeral} series={[{key:'Fazenda'},...(mediaRegGeral!==null?[{key:'Região',color:'#5B97C8'}]:[]),{key:'Nacional',color:'#8B8D91'}]}/>
                 </div>
               )}
 
@@ -247,18 +251,7 @@ export default function FazendaDados() {
                 <>
                   <div className="section-label">Evolução por etapa</div>
                   <div style={{ background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 14, padding: '16px 8px 8px' }}>
-                    <ResponsiveContainer width="100%" height={220}>
-                      <LineChart data={evolEtapas} margin={{ top: 4, right: 12, left: -16, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--line-soft)" />
-                        <XAxis dataKey="data" tick={{ fontSize: 11, fill: 'var(--text-faint)' }} />
-                        <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: 'var(--text-faint)' }} />
-                        <Tooltip {...tooltipStyle} />
-                        <Legend wrapperStyle={{ fontSize: 11, color: 'var(--text-dim)' }} />
-                        {template.map((s, i) => (
-                          <Line key={s.stage} type="monotone" dataKey={s.title.split(' ')[0]} stroke={CORES_ETAPAS[i % CORES_ETAPAS.length]} strokeWidth={1.5} dot={{ r: 3 }} />
-                        ))}
-                      </LineChart>
-                    </ResponsiveContainer>
+                    <ScoreChart data={evolEtapas} series={template.map((s,i)=>({key:s.title.split(' ')[0],color:CORES_ETAPAS[i%CORES_ETAPAS.length]}))}/>
                   </div>
                 </>
               )}
@@ -270,18 +263,7 @@ export default function FazendaDados() {
             <>
               <div className="section-label">Fazenda vs médias — por etapa</div>
               <div style={{ background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 14, padding: '16px 8px 8px', marginBottom: 20 }}>
-                <ResponsiveContainer width="100%" height={260}>
-                  <BarChart data={comparativo} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--line-soft)" />
-                    <XAxis dataKey="etapa" tick={{ fontSize: 10, fill: 'var(--text-faint)' }} />
-                    <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: 'var(--text-faint)' }} />
-                    <Tooltip {...tooltipStyle} />
-                    <Legend wrapperStyle={{ fontSize: 11, color: 'var(--text-dim)' }} />
-                    <Bar dataKey="Fazenda" fill="var(--orange)" radius={[3, 3, 0, 0]} />
-                    {mediaRegGeral !== null && <Bar dataKey="Região" fill="var(--blue)" radius={[3, 3, 0, 0]} />}
-                    <Bar dataKey="Nacional" fill="var(--surface-3)" radius={[3, 3, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <ScoreChart kind="bar" data={comparativo} labelKey="etapa" series={[{key:'Fazenda'},...(mediaRegGeral!==null?[{key:'Região',color:'#5B97C8'}]:[]),{key:'Nacional',color:'#8B8D91'}]}/>
               </div>
 
               <div className="section-label">Detalhe por etapa</div>
