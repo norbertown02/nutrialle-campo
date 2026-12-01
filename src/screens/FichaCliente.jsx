@@ -152,6 +152,9 @@ function VisitCard(props) {
           Proxima visita: {formatDate(v.nextVisitDate)}
         </div>
       ) : null}
+      <button type="button" className="btn btn-ghost" disabled={v.pending} onClick={()=>props.onEdit(v.id)} style={{marginTop:10,fontSize:12}}>
+        <IconEdit size={15}/> {v.pending?'Aguardando sincronização':'Editar visita'}
+      </button>
     </div>
   )
 }
@@ -1048,7 +1051,7 @@ export default function FichaCliente() {
       ) : null}
 
       {tab === 'visitas' && farmVisits.length > 0 ? (
-        farmVisits.map(v => <VisitCard key={v.id} visit={v} />)
+        farmVisits.map(v => <VisitCard key={v.id} visit={v} onEdit={id=>navigate("/visitas/"+encodeURIComponent(id)+"/editar")} />)
       ) : null}
 
       {tab === 'vendas' && farmSales.length === 0 ? (
