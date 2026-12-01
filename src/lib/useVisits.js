@@ -4,8 +4,9 @@ import { supabase } from './supabase'
 import { db } from './db'
 import { enqueue, onSyncChange } from './syncEngine'
 import { logError } from './logError'
+import {visitEditPatch} from './visitEdit'
 
-const fromDB = row => row ? ({ id: row.id, farmId: row.farm_id, visitDate: row.visit_date, outcome: row.outcome, notes: row.notes, visitPurpose: row.visit_purpose || '', outcomeReasons: row.outcome_reasons || [], relatedProductId: row.related_product_id || '', nextVisitDate: row.next_visit_date, createdAt: row.created_at, pending: !!row._pending }) : null
+const fromDB = row => row ? ({ id: row.id, sellerId: row.seller_id, farmId: row.farm_id, visitDate: row.visit_date, outcome: row.outcome, notes: row.notes, visitPurpose: row.visit_purpose || '', outcomeReasons: row.outcome_reasons || [], relatedProductId: row.related_product_id || '', nextVisitDate: row.next_visit_date, createdAt: row.created_at, pending: !!row._pending }) : null
 
 export function useVisits() {
   const { user } = useAuth()
@@ -50,6 +51,21 @@ export function useVisits() {
     return {id:record.id, pending:true}
   }, [user?.id])
 
+  const updateVisit = useCallback(async (id,data) => {
+    if (!user?.id) throw new Error('Entre novamente na conta para editar.')
+    const existing=await db.visits_cache.get(id)
+    if (!existing || existing.seller_id!==user.id) throw new Error('Visita não encontrada para este usuário.')
+    const pending=await db.outbox.where('entity_id').equals(id).toArray()
+    if (pending.length || existing._pending) throw new Error('Aguarde a sincronização da visita antes de editar.')
+    if (!navigator.onLine) throw new Error('Conecte-se à internet para salvar a correção.')
+    const {data:updated,error}=await supabase.from('visits').update(visitEditPatch(data)).eq('id',id).eq('seller_id',user.id).eq('farm_id',existing.farm_id).select('*').maybeSingle()
+    if(error)throw error
+    if(!updated)throw new Error('Não foi possível editar esta visita. Verifique sua permissão.')
+    try { await db.visits_cache.put({...updated,_pending:false}) } catch (e) {logError('visit_edit_cache',e)}
+    setVisits(prev=>prev.map(v=>v.id===id?fromDB(updated):v))
+    return fromDB(updated)
+  }, [user?.id])
+
   const removeVisit = useCallback(async (id) => {
     const pending = await db.outbox.where('entity_id').equals(id).toArray()
     if (pending.length) throw new Error('Aguarde a sincronização antes de excluir este registro.')
@@ -60,5 +76,5 @@ export function useVisits() {
   }, [user?.id])
 
   const getVisitsByFarm = useCallback((farmId) => visits.filter(v => v.farmId === farmId).sort((a,b) => (b.visitDate || '').localeCompare(a.visitDate || '')), [visits])
-  return { visits, loading, addVisit, removeVisit, getVisitsByFarm }
+  return { visits, loading, addVisit, updateVisit, removeVisit, getVisitsByFarm }
 }
