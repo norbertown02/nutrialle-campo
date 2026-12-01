@@ -8,7 +8,7 @@ import { useFarms } from '../lib/useFarms'
 import { useVisits } from '../lib/useVisits'
 import { useAppointments } from '../lib/useAppointments'
 import { hojeLocal } from '../lib/agendaUtils'
-import { VISIT_PURPOSES, VISIT_REASONS } from '../data/visitReasons'
+import { VISIT_PURPOSES, VISIT_REASONS, visitReasonLabel, visitPurposeLabel } from '../data/visitReasons'
 
 function todayISO() {
   return hojeLocal()
@@ -27,29 +27,40 @@ const OUTCOMES = [
 ]
 
 export default function NovaVisita() {
+  const {id}=useParams()
+  const navigate=useNavigate()
+  const visitsHook=useVisits()
+  const visit=id?visitsHook.visits.find(v=>v.id===id):null
+  if(id&&(!visit||visit.pending))return <div className="content"><button className="btn btn-ghost" onClick={()=>navigate(-1)}>Voltar</button><p>{visitsHook.loading?'Carregando visita…':visit?.pending?'Aguarde a sincronização para editar.':'Visita não encontrada na sua carteira.'}</p></div>
+  return <VisitaForm key={id||'nova'} initialVisit={visit} visitsHook={visitsHook}/>
+}
+
+function VisitaForm({initialVisit,visitsHook}) {
+  const editing=!!initialVisit
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { farms, getFarm } = useFarms()
-  const { addVisit } = useVisits()
+  const { addVisit, updateVisit } = visitsHook
   const { addAppointment, markAsDone } = useAppointments()
 
-  const compromissoOrigem = searchParams.get('appointment')
-  const preselectedFarmId = searchParams.get('farm')
+  const compromissoOrigem = editing ? null : searchParams.get('appointment')
+  const preselectedFarmId = initialVisit?.farmId || searchParams.get('farm')
   const preselectedFarm   = preselectedFarmId ? getFarm(preselectedFarmId) : null
 
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [farmId,        setFarmId]        = useState(preselectedFarmId || '')
-  const [visitDate,     setVisitDate]     = useState(todayISO())
-  const [outcome,       setOutcome]       = useState('')
-  const [notes,         setNotes]         = useState('')
-  const [visitPurpose, setVisitPurpose] = useState('')
-  const [outcomeReasons, setOutcomeReasons] = useState([])
-  const [relatedProductId, setRelatedProductId] = useState('')
-  const [nextVisitDate, setNextVisitDate] = useState(addDays(todayISO(), 15))
+  const [visitDate,     setVisitDate]     = useState(initialVisit?.visitDate || todayISO())
+  const [outcome,       setOutcome]       = useState(initialVisit?.outcome || '')
+  const [notes,         setNotes]         = useState(initialVisit?.notes || '')
+  const [visitPurpose, setVisitPurpose] = useState(initialVisit?.visitPurpose || '')
+  const [outcomeReasons, setOutcomeReasons] = useState(initialVisit?.outcomeReasons || [])
+  const [relatedProductId, setRelatedProductId] = useState(initialVisit?.relatedProductId || '')
+  const [nextVisitDate, setNextVisitDate] = useState(editing ? initialVisit.nextVisitDate || '' : addDays(todayISO(), 15))
 
   const selectedFarm = farmId ? getFarm(farmId) : preselectedFarm
-  const isValid = farmId && outcome && visitDate && visitPurpose && outcomeReasons.length > 0
+  const isValid = farmId && OUTCOMES.some(o=>o.id===outcome) && visitDate && (visitPurpose || (editing&&!initialVisit.visitPurpose)) && (outcomeReasons.length>0 || (editing&&outcome===initialVisit.outcome&&!initialVisit.outcomeReasons?.length))
+  const reasonOptions=[...(VISIT_REASONS[outcome]||[]),...outcomeReasons.filter(id=>!(VISIT_REASONS[outcome]||[]).some(([key])=>key===id)).map(id=>[id,visitReasonLabel(id)])]
 
   const handleSave = async () => {
     if (!isValid || saving) return
@@ -57,6 +68,11 @@ export default function NovaVisita() {
     setSaveError('')
     try {
 
+    if(editing){
+      await updateVisit(initialVisit.id,{visitDate,outcome,notes,visitPurpose,outcomeReasons,relatedProductId,nextVisitDate})
+      navigate('/clientes/'+encodeURIComponent(farmId))
+      return
+    }
     // Salva a visita
     await addVisit({ farmId, visitDate, outcome, notes: notes.trim(), visitPurpose, outcomeReasons, relatedProductId: relatedProductId || null, nextVisitDate: nextVisitDate || null })
 
@@ -92,12 +108,12 @@ export default function NovaVisita() {
       </button>
 
       <div className="page-head">
-        <div className="eyebrow">Nova visita</div>
-        <h2>Registrar visita</h2>
+        <div className="eyebrow">{editing?"Histórico de visitas":"Nova visita"}</div>
+        <h2>{editing?"Editar visita":"Registrar visita"}</h2>
         <p>{selectedFarm ? selectedFarm.name : 'Escolha a fazenda visitada e como foi a conversa'}</p>
       </div>
 
-      {!preselectedFarm && (
+      {!editing && !preselectedFarm && (
         <>
           <div className="section-label">Fazenda</div>
           {farms.length === 0 ? (
@@ -137,7 +153,7 @@ export default function NovaVisita() {
           const isSelected = outcome === o.id
           const Icon = o.Icon
           return (
-            <button key={o.id} type="button" onClick={() => { setOutcome(o.id); setOutcomeReasons([]) }} style={{
+            <button key={o.id} type="button" onClick={() => { if(outcome!==o.id){setOutcome(o.id); setOutcomeReasons([])} }} style={{
               padding: '14px 8px', borderRadius: 12,
               border: '1px solid ' + (isSelected ? o.color : 'var(--line)'),
               background: isSelected ? o.bg : 'var(--surface-2)',
@@ -153,7 +169,7 @@ export default function NovaVisita() {
       </div>
       {outcome && (
         <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: -6, marginBottom: 14, textAlign: 'center' }}>
-          {OUTCOMES.find(o => o.id === outcome).desc}
+          {OUTCOMES.find(o => o.id === outcome)?.desc}
         </div>
       )}
 
@@ -161,6 +177,7 @@ export default function NovaVisita() {
       <div style={{marginBottom:16}}>
         <select value={visitPurpose} onChange={e=>setVisitPurpose(e.target.value)} aria-label="Objetivo principal da visita">
           <option value="">Selecione o objetivo...</option>
+          {visitPurpose&&!VISIT_PURPOSES.some(([id])=>id===visitPurpose)&&<option value={visitPurpose}>{visitPurposeLabel(visitPurpose)}</option>}
           {VISIT_PURPOSES.map(([id,label])=><option key={id} value={id}>{label}</option>)}
         </select>
       </div>
@@ -168,7 +185,7 @@ export default function NovaVisita() {
         <div className="section-label">Motivos do resultado *</div>
         <p style={{fontSize:12,color:'var(--text-dim)',margin:'0 0 10px'}}>Selecione um ou mais motivos ({outcomeReasons.length} selecionados).</p>
         <div style={{display:'grid',gap:6}}>
-          {VISIT_REASONS[outcome].map(([id,label])=><label key={id} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 12px',background:'var(--surface-2)',border:'1px solid var(--line)',borderRadius:9,fontSize:12,cursor:'pointer'}}>
+          {reasonOptions.map(([id,label])=><label key={id} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 12px',background:'var(--surface-2)',border:'1px solid var(--line)',borderRadius:9,fontSize:12,cursor:'pointer'}}>
             <input type="checkbox" style={{width:18,height:18,flexShrink:0}} checked={outcomeReasons.includes(id)} onChange={e=>setOutcomeReasons(prev=>e.target.checked?[...prev,id]:prev.filter(x=>x!==id))}/>
             <span>{label}</span>
           </label>)}
@@ -195,7 +212,7 @@ export default function NovaVisita() {
         </label>
         <input type="date" value={nextVisitDate} onChange={e => setNextVisitDate(e.target.value)} />
         <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 4 }}>
-          Será adicionada à sua agenda automaticamente.
+          {editing?'A correção da data não altera compromissos já existentes na Agenda. Se necessário, edite o compromisso separadamente.':'Será adicionada à sua agenda automaticamente.'}
         </div>
       </div>
 
@@ -204,7 +221,7 @@ export default function NovaVisita() {
         style={{ marginTop: 18, opacity: isValid ? 1 : 0.45, cursor: isValid ? 'pointer' : 'not-allowed' }}
         onClick={handleSave} disabled={saving || !isValid}
       >
-        <IconCheck size={18} /> Salvar visita
+        <IconCheck size={18} /> {saving?'Salvando…':editing?'Salvar alterações':'Salvar visita'}
       </button>
     </div>
   )

@@ -91,6 +91,7 @@ function AppContent() {
             <Route path="/checklist" element={<PickChecklist />} />
 
             <Route path="/visitas/nova" element={<NovaVisita />} />
+            <Route path="/visitas/:id/editar" element={<NovaVisita />} />
 
             <Route path="/vendas" element={<Vendas />} />
             <Route path="/vendas/nova" element={<NovaVenda />} />
