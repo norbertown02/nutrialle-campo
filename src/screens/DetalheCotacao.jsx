@@ -108,6 +108,7 @@ export default function DetalheCotacao() {
   const [atualizando, setAtualizando] = useState(false)
   const [cancelamentoAberto, setCancelamentoAberto] = useState(false)
   const [motivosSelecionados, setMotivosSelecionados] = useState([])
+  const [erroCancelamento, setErroCancelamento] = useState('')
 
   async function carregar() {
     setLoading(true)
@@ -179,6 +180,7 @@ export default function DetalheCotacao() {
   }
 
   function alternarMotivo(motivo) {
+    setErroCancelamento('')
     setMotivosSelecionados(prev =>
       prev.includes(motivo) ? prev.filter(item => item !== motivo) : [...prev, motivo]
     )
@@ -188,12 +190,21 @@ export default function DetalheCotacao() {
     if (atualizando) return
     setCancelamentoAberto(false)
     setMotivosSelecionados([])
+    setErroCancelamento('')
   }
 
   async function cancelarCotacao() {
-    if (atualizando || !motivosSelecionados.length || !['rascunho', 'enviada'].includes(quote?.status)) return
+    if (atualizando) return
+    setErroCancelamento('')
+    if (!motivosSelecionados.length) { setErroCancelamento('Selecione pelo menos um motivo.'); return }
+    if (!['rascunho', 'enviada'].includes(quote?.status)) { setErroCancelamento('Esta cotação já foi encerrada. Atualize a tela.'); return }
     setAtualizando(true)
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 20000)
     try {
+      if (quote._pending && (await db.quotes_cache.get(id))?._pending) {
+        setErroCancelamento('Esta cotação ainda está sincronizando. Aguarde a confirmação do envio antes de cancelar.'); return
+      }
       const payload = {
         status: 'cancelada',
         cancellation_reasons: QUOTE_CANCELLATION_REASONS.filter(motivo => motivosSelecionados.includes(motivo)),
@@ -204,25 +215,34 @@ export default function DetalheCotacao() {
         .eq('id', id)
         .in('status', ['rascunho', 'enviada'])
         .select('id,status,cancellation_reasons,cancelled_at')
-        .single()
-      if (error || !data) throw error || new Error('Cotação não encontrada ou já finalizada')
+        .abortSignal(controller.signal)
+        .maybeSingle()
+      if (error) throw error
+      if (!data) throw new Error('Não foi possível alterar esta cotação. Ela pode já ter sido encerrada ou estar fora da sua permissão. Atualize a tela.')
 
       const atualizada = { ...quote, ...data, _pending: false }
       setQuote(atualizada)
-      try {
-        await db.quotes_cache.put(atualizada)
-      } catch (cacheError) {
-        // A gravação remota já foi confirmada: a falha do cache local não
-        // deve reabrir uma cotação nem indicar um cancelamento inexistente.
+      // A gravação remota foi confirmada; não bloquear o formulário pelo cache.
+      void db.quotes_cache.put(atualizada).catch(cacheError => {
         console.warn('Não foi possível atualizar cache da cotação cancelada:', cacheError)
-      }
+      })
       setCancelamentoAberto(false)
       setMotivosSelecionados([])
       showToast('Cotação cancelada e motivos registrados', 'success')
     } catch (error) {
       console.error('Falha ao cancelar cotação:', error)
-      showToast('Não foi possível cancelar. Verifique a conexão e tente novamente.', 'error')
+      const message = controller.signal.aborted
+        ? 'O servidor demorou para responder. Atualize a tela para conferir o status antes de tentar novamente.'
+        : error?.code === '23514'
+          ? 'O servidor rejeitou os motivos selecionados. Atualize o aplicativo e tente novamente.'
+          : error?.code === '42501'
+            ? 'Seu usuário não tem permissão para cancelar esta cotação.'
+            : !navigator.onLine
+              ? 'Sem conexão. Conecte-se à internet e tente novamente.'
+              : error?.message || 'Não foi possível cancelar. Tente novamente.'
+      setErroCancelamento(message)
     } finally {
+      clearTimeout(timeout)
       setAtualizando(false)
     }
   }
@@ -681,6 +701,7 @@ export default function DetalheCotacao() {
               ))}
             </div>
             <div className="quote-cancel-footer">
+              {erroCancelamento && <div className="quote-cancel-error" role="alert">{erroCancelamento}</div>}
               <div className="quote-cancel-counter">{motivosSelecionados.length} motivo{motivosSelecionados.length === 1 ? '' : 's'} selecionado{motivosSelecionados.length === 1 ? '' : 's'}</div>
               <div className="quote-cancel-actions">
                 <button type="button" className="btn btn-ghost" onClick={fecharCancelamento} disabled={atualizando}>Voltar</button>
@@ -1011,7 +1032,7 @@ export default function DetalheCotacao() {
                 padding: '12px 16px',
                 color: 'var(--red)',
               }}
-              onClick={() => setCancelamentoAberto(true)}
+              onClick={() => { setErroCancelamento(''); setCancelamentoAberto(true) }}
               disabled={atualizando}
             >
               Cancelar cotação
