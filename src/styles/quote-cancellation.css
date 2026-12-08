@@ -68,3 +68,6 @@
   font-size: 11px; color: var(--text); background: var(--surface);
   border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px;
 }
+
+.quote-cancel-error { color: #b73530; background: #fff0ee; border: 1px solid #e9b4b0; border-radius: 9px; padding: 10px 12px; margin-bottom: 10px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.quote-cancel-footer { flex-shrink: 0; }
