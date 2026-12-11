@@ -1,4 +1,6 @@
-import { useEffect, Suspense } from 'react'
+import { useEffect, useState, Suspense } from 'react'
+import {prepareOfflineData,isShellReady} from './lib/prepareOfflineData'
+import {db} from './lib/db'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { AuthProvider, useAuth } from './lib/useAuth.jsx'
 import { startAutoSync } from './lib/syncEngine'
@@ -56,6 +58,27 @@ function CarregandoTela() {
   )
 }
 
+function OfflinePreparation({userId}){
+ const [state,setState]=useState('checking')
+ useEffect(()=>{
+  let active=true
+  async function run(){
+   try{
+    const stamp=await db.reference_cache.get('offlinePrepared')
+    if(!navigator.onLine){if(active)setState(stamp?.value?.userId===userId&&await isShellReady()?'ready':'incomplete');return}
+    if(active)setState('preparing')
+    await prepareOfflineData(userId)
+    if(active)setState(await isShellReady()?'ready':'incomplete')
+   }catch(e){console.warn('Preparação offline:',e);if(active)setState('incomplete')}
+  }
+  run();window.addEventListener('online',run)
+  navigator.serviceWorker?.addEventListener('controllerchange',run)
+  return()=>{active=false;window.removeEventListener('online',run);navigator.serviceWorker?.removeEventListener('controllerchange',run)}
+ },[userId])
+ if(state==='ready')return null
+ return <div role="status" style={{fontSize:12,padding:'6px 12px',textAlign:'center',color:'var(--text-dim)'}}>{state==='incomplete'?'Modo offline ainda não preparado. Conecte-se e reabra o aplicativo antes de sair a campo.':'Preparando dados para uso offline...'}</div>
+}
+
 function AppContent() {
   const { user, loading, showSplash } = useAuth()
 
@@ -76,6 +99,7 @@ function AppContent() {
     <div className="phone">
       <AppBar title="Nutrialle Campo" />
       <SyncStatusBar />
+      <OfflinePreparation key={user.id} userId={user.id} />
 
       <div className="screen">
         <Suspense fallback={<CarregandoTela />}>
