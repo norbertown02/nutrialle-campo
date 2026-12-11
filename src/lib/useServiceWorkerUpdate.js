@@ -6,6 +6,7 @@ export function useServiceWorkerUpdate() {
     if (!('serviceWorker' in navigator)) return
 
     let reloading = false
+    const hadController = !!navigator.serviceWorker.controller
     let dismissUpdate = null
 
     function notifyUpdate(registration) {
@@ -26,7 +27,7 @@ export function useServiceWorkerUpdate() {
     }
 
     const onControllerChange = () => {
-      if (reloading) return
+      if (reloading || !hadController) return
       reloading = true
       window.location.reload()
     }
