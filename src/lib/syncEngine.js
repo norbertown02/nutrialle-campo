@@ -21,11 +21,12 @@ const TABLE_BY_ENTITY = {
   quote: 'quotes',
   visit: 'visits',
   appointment: 'appointments',
+  checklist: 'checklists',
 }
 
 // Ordem de sincronização: fazendas antes de cotações, porque uma
 // cotação pode referenciar uma fazenda que ainda não chegou ao servidor.
-const ENTITY_ORDER = { farm: 0, visit: 1, appointment: 2, quote: 3 }
+const ENTITY_ORDER = { farm: 0, visit: 1, appointment: 2, checklist: 3, quote: 4 }
 
 let syncing = false
 const listeners = new Set()
@@ -57,7 +58,8 @@ export async function getErrorCount() {
 // Erro "real" (o servidor respondeu recusando) não se resolve reenviando
 // o mesmo payload pra sempre.
 function isErroDeServidor(error) {
-  return !!(error && (error.code || error.status || error.hint))
+  if(!error||!navigator.onLine||/fetch|network|timeout|abort|connection/i.test(error.message||'')||[408,429,500,502,503,504].includes(Number(error.status)))return false
+  return !!(error.code||error.status||error.hint)
 }
 
 export async function getOutboxItems() {
@@ -90,6 +92,7 @@ export async function processOutbox() {
   notify()
 
   try {
+    await db.outbox.where('status').equals('syncing').modify({status:'pending'})
     const pendentes = await db.outbox.where('status').anyOf('pending', 'failed').toArray()
     pendentes.sort((a, b) => {
       const ordA = ENTITY_ORDER[a.entity] ?? 9
@@ -121,7 +124,8 @@ export async function processOutbox() {
 
       if (!error) {
         await db.outbox.delete(item._seq)
-        await marcarSincronizado(item.entity, item.entity_id)
+        const remaining=await db.outbox.where('entity_id').equals(item.entity_id).filter(x=>x.entity===item.entity).count()
+        if(!remaining)await marcarSincronizado(item.entity,item.entity_id)
       } else {
         const attempts = (item.attempts || 0) + 1
         const erroDeServidor = isErroDeServidor(error)
@@ -151,7 +155,7 @@ export async function processOutbox() {
 }
 
 async function marcarSincronizado(entity, entityId) {
-  const cacheTable = ({ farm: db.farms_cache, quote: db.quotes_cache, visit: db.visits_cache, appointment: db.appointments_cache })[entity]
+  const cacheTable = ({ farm: db.farms_cache, quote: db.quotes_cache, visit: db.visits_cache, appointment: db.appointments_cache, checklist: db.checklists_cache })[entity]
   if (!cacheTable) return
   const row = await cacheTable.get(entityId)
   if (row) await cacheTable.update(entityId, { _pending: false })
