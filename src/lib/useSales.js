@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from './useAuth.jsx'
 import { supabase } from './supabase'
 import { db } from './db'
+import {processOutbox} from './syncEngine'
 
 function fromDB(row) {
   if (!row) return null
@@ -31,6 +32,7 @@ function fromDB(row) {
     ultraOrderNumber: row.ultra_order_number,
     ultraStatus: row.ultra_status,
     createdAt: row.created_at,
+    pending: !!row._pending,
   }
 }
 
@@ -60,6 +62,7 @@ export function useSales() {
         setLoading(false)
       }
 
+      if(!navigator.onLine){setLoading(false);setRefreshing(false);return}
       setRefreshing(true)
       const { data, error } = await supabase
         .from('sales')
@@ -69,9 +72,13 @@ export function useSales() {
       if (!active) return
 
       if (!error && data) {
-        await db.sales_cache.clear()
-        if (data.length) await db.sales_cache.bulkPut(data)
-        if (active) setSales(data.map(fromDB))
+        await db.transaction('rw',db.sales_cache,db.outbox,async()=>{
+          const pending=new Set((await db.outbox.where('entity').equals('sale').toArray()).map(x=>x.entity_id))
+          const current=await db.sales_cache.toArray()
+          const merged=[...current.filter(x=>pending.has(x.id)),...data.filter(x=>!pending.has(x.id))]
+          await db.sales_cache.clear();await db.sales_cache.bulkPut(merged)
+        })
+        if(active)setSales((await db.sales_cache.orderBy('sale_date').reverse().toArray()).map(fromDB))
       } else if (!cached.length) {
         const fallback = await db.sales_cache.orderBy('sale_date').reverse().toArray()
         if (active) setSales(fallback.map(fromDB))
@@ -100,8 +107,9 @@ export function useSales() {
   }, [user?.id])
 
   const addSale = useCallback(async (saleData) => {
+    if(!user?.id)return {error:Error('Identificação do vendedor indisponível')}
     const item = {
-      id: 's' + Date.now(),
+      id: 's' + crypto.randomUUID(),
       farm_id: saleData.farmId,
       source_quote_id: saleData.sourceQuoteId || null,
       sale_date: saleData.saleDate,
@@ -123,32 +131,28 @@ export function useSales() {
       integration_status: saleData.foreign ? 'exportacao_pendente' : 'pendente',
       created_at: new Date().toISOString(),
     }
-    const { error } = await supabase.from('sales').insert(item)
-    if (!error) {
-      await db.sales_cache.put(item)
-      setSales(prev => [fromDB(item), ...prev])
-      try {
-        const { data: { session } } = await supabase.auth.getSession()
-        if (session?.access_token) {
-          fetch('https://kruldbtjyhfiswmwmoyz.supabase.co/functions/v1/enviar-pedido-email', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${session.access_token}`,
-            },
-            body: JSON.stringify({ sale_id: item.id }),
-          }).catch(e => console.warn('Email nao enviado:', e))
+    try {
+      await db.transaction('rw',db.sales_cache,db.quotes_cache,db.outbox,async()=>{
+        if(item.source_quote_id){
+          const sales=await db.sales_cache.toArray()
+          if(sales.some(x=>x.source_quote_id===item.source_quote_id))throw Object.assign(Error('Cotação já possui pedido local'),{code:'23505'})
+          const quote=await db.quotes_cache.get(item.source_quote_id)
+          if(!quote||!['rascunho','enviada'].includes(quote.status))throw Error('Cotação não disponível localmente para conversão')
+          await db.quotes_cache.update(quote.id,{status:'convertida',converted_at:item.created_at,_pending:true})
         }
-      } catch(e) {
-        console.warn('Erro ao disparar email:', e)
-      }
-    }
-    return { error }
+        await db.sales_cache.put({...item,_pending:true})
+        await db.outbox.add({entity:'sale',entity_id:item.id,op:'insert',payload:item,status:'pending',attempts:0,created_at:item.created_at})
+      })
+      setSales(prev=>[fromDB({...item,_pending:true}),...prev])
+      processOutbox().catch(console.warn)
+      return {error:null,pending:true,id:item.id}
+    }catch(error){return {error}}
   }, [user])
 
   const resendSaleToUltra = useCallback(async (id) => {
     const sale = sales.find(s => s.id === id)
     if (!sale) return { error: new Error('Venda não encontrada.') }
+    if(sale.pending||!navigator.onLine)return {error:Error('Aguarde a confirmação do pedido no servidor antes de reenviar ao Ultra.')}
     if (sale.integrationStatus === 'exportacao_pendente') return { error: new Error('Pedido internacional exige conferência fiscal antes do envio ao Ultra.') }
     if (sale.ultraOrderId) return { error: new Error(`Esta venda já possui pedido no Ultra (${sale.ultraOrderNumber || sale.ultraOrderId}).`) }
 
