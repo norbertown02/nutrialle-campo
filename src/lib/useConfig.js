@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from './supabase'
+import {db} from './db'
 
 let cache = null
 
@@ -12,20 +13,24 @@ export function useConfig() {
   useEffect(() => {
     if (cache) return
     async function load() {
-      setLoading(true)
+      const local=await db.reference_cache.get('config')
+      if(local?.value){cache=local.value;setSegments(cache.segments);setStates(cache.states);setRegions(cache.regions);setLoading(false)}
+      if(!navigator.onLine){setLoading(false);return}
       const [segs, sts, regs] = await Promise.all([
         supabase.from('segments').select('*').eq('active', true).order('label'),
         supabase.from('states').select('*').eq('active', true).order('label'),
         supabase.from('regions').select('*').eq('active', true).order('name'),
       ])
+      if(segs.error||sts.error||regs.error){setLoading(false);return}
       const data = { segments: segs.data || [], states: sts.data || [], regions: regs.data || [] }
+      await db.reference_cache.put({key:'config',value:data})
       cache = data
       setSegments(data.segments)
       setStates(data.states)
       setRegions(data.regions)
       setLoading(false)
     }
-    load()
+    load().catch(e=>{console.warn(e);setLoading(false)})
   }, [])
 
   const SEGMENTS = Object.fromEntries(segments.map(s => [s.id, s.label]))
