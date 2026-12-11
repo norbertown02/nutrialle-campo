@@ -1,4 +1,6 @@
 import { defineConfig } from 'vite'
+import {readFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -32,6 +34,15 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    {
+      name:'campo-offline-shell',apply:'build',
+      generateBundle(_,bundle){
+        const template=readFileSync(new URL('./public/sw.js',import.meta.url),'utf8')
+        const assets=Object.keys(bundle).filter(p=>p.startsWith('assets/')).map(p=>'/'+p).sort()
+        const version=createHash('sha256').update(template+JSON.stringify(assets)).digest('hex').slice(0,16)
+        this.emitFile({type:'asset',fileName:'sw.js',source:'const BUILD_VERSION = '+JSON.stringify(version)+'\nconst BUILD_ASSETS = '+JSON.stringify(assets)+'\n'+template})
+      }
+    },
   ],
   build: {
     rollupOptions: {
