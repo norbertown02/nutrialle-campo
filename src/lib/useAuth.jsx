@@ -46,13 +46,21 @@ function comTimeout(promise, ms, fallback) {
 // nome "chutado" a partir do e-mail de login, mesmo a tela já tendo
 // mostrado o nome certo segundos antes.
 const ultimoProfileConhecido = new Map()
+const PROFILE_KEY = 'nc_verified_profile_v1'
+const PROFILE_MAX_AGE = 7 * 86400000
+function readProfile(id) {
+  try { const p = JSON.parse(localStorage.getItem(PROFILE_KEY)||'null'); return p?.id===id && Date.now()-p.checkedAt < PROFILE_MAX_AGE ? p.profile : null } catch { return null }
+}
+function saveProfile(id,profile) { try { localStorage.setItem(PROFILE_KEY,JSON.stringify({id,profile,checkedAt:Date.now()})) } catch {} }
+function clearProfile() { try { localStorage.removeItem(PROFILE_KEY) } catch {} }
 
 async function montarUsuario(authUser) {
   if (!authUser) return null
 
-  let profile = null
+  let profile = readProfile(authUser.id)
 
   try {
+    if (!navigator.onLine) return profile ? {id:authUser.id,email:authUser.email,name:escolherNomeProfile(profile,authUser),role:profile.role||profile.cargo||'vendedor',profile} : null
     const { data, error } = await comTimeout(
       supabase
         .from('profiles')
@@ -66,6 +74,7 @@ async function montarUsuario(authUser) {
     if (!error && data) {
       profile = data
       ultimoProfileConhecido.set(authUser.id, data)
+      saveProfile(authUser.id,data)
     }
   } catch (e) {
     console.warn('Erro ao carregar profile do usuário:', e)
@@ -85,7 +94,6 @@ async function montarUsuario(authUser) {
     role:
       profile?.role ||
       profile?.cargo ||
-      authUser?.user_metadata?.role ||
       'vendedor',
     profile,
   }
@@ -152,7 +160,9 @@ export function AuthProvider({ children }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      // Run database calls after the auth callback releases its internal lock.
+      setTimeout(async () => {
       if (!ativo) return
 
       try {
@@ -193,6 +203,7 @@ export function AuthProvider({ children }) {
           setLoading(false)
         }
       }
+      }, 0)
     })
 
     return () => {
@@ -245,7 +256,8 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       setLoading(true)
-      await supabase.auth.signOut()
+      clearProfile()
+      await supabase.auth.signOut({ scope: 'local' })
       usuarioRef.current = null
       setUser(null)
     } catch (err) {
