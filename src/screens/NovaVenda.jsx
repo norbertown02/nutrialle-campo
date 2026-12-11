@@ -497,8 +497,10 @@ export default function NovaVenda() {
     async function loadSourceQuote() {
       setLoadingQuote(true)
       setQuoteError('')
-      const { data, error } = await supabase.from('quotes').select('*').eq('id', sourceQuoteId).maybeSingle()
-      const quote = !error && data ? data : await db.quotes_cache.get(sourceQuoteId)
+      const local = await db.quotes_cache.get(sourceQuoteId)
+      const {data,error} = navigator.onLine ? await supabase.from('quotes').select('*').eq('id',sourceQuoteId).maybeSingle() : {data:null,error:true}
+      const quote = local?._pending ? local : (!error && data ? data : local)
+      if(quote)await db.quotes_cache.put(quote)
       if (!active) return
       if (!quote) {
         setQuoteError('Não foi possível carregar a cotação original.')
@@ -629,7 +631,7 @@ export default function NovaVenda() {
     setSaving(true)
     const freteInfo = FRETES.find(f => f.value === frete)
 
-    const { error } = await addSale({
+    const { error, pending } = await addSale({
       sourceQuoteId: sourceQuoteId || null,
       farmId,
       saleDate,
@@ -673,6 +675,11 @@ export default function NovaVenda() {
       return
     }
 
+    if(pending){
+      showToast('Pedido salvo no aparelho. Aguarda confirmação e integração quando houver conexão.','success',7000)
+      navigate('/vendas')
+      return
+    }
     if (sourceQuoteId) {
       const { data: updatedQuote, error: quoteUpdateError } = await supabase.from('quotes')
         .update({ status: 'convertida', converted_at: new Date().toISOString() })
