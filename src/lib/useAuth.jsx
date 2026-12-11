@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, createContext, useContext } from 'react'
 import { supabase } from './supabase'
+import {prepareOfflineAccount,offlineOwner} from './offlineAccount'
 
 const AuthContext = createContext(null)
 
@@ -52,11 +53,12 @@ function readProfile(id) {
   try { const p = JSON.parse(localStorage.getItem(PROFILE_KEY)||'null'); return p?.id===id && Date.now()-p.checkedAt < PROFILE_MAX_AGE ? p.profile : null } catch { return null }
 }
 function saveProfile(id,profile,email) { try { localStorage.setItem(PROFILE_KEY,JSON.stringify({id,profile,email,checkedAt:Date.now()})) } catch {} }
-function offlineUser(){try{const p=JSON.parse(localStorage.getItem(PROFILE_KEY)||'null');if(!p?.id||!p.profile||Date.now()-p.checkedAt>=PROFILE_MAX_AGE)return null;return {id:p.id,email:p.email,name:escolherNomeProfile(p.profile,{email:p.email}),role:p.profile.role||p.profile.cargo||'vendedor',profile:p.profile,offline:true}}catch{return null}}
+function offlineUser(){try{const p=JSON.parse(localStorage.getItem(PROFILE_KEY)||'null');if(!p?.id||offlineOwner()!==p.id||!p.profile||Date.now()-p.checkedAt>=PROFILE_MAX_AGE)return null;return {id:p.id,email:p.email,name:escolherNomeProfile(p.profile,{email:p.email}),role:p.profile.role||p.profile.cargo||'vendedor',profile:p.profile,offline:true}}catch{return null}}
 function clearProfile() { try { localStorage.removeItem(PROFILE_KEY) } catch {} }
 
 async function montarUsuario(authUser) {
   if (!authUser) return null
+  await prepareOfflineAccount(authUser.id)
 
   let profile = readProfile(authUser.id)
 
@@ -251,7 +253,7 @@ export function AuthProvider({ children }) {
       return true
     } catch (err) {
       console.error('Erro ao fazer login:', err)
-      setError('Erro ao entrar. Tente novamente.')
+      setError(err?.message || 'Erro ao entrar. Tente novamente.')
       usuarioRef.current = null
       setUser(null)
       setLoading(false)
