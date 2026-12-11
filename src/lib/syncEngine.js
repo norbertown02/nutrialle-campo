@@ -1,4 +1,5 @@
 import { db } from './db'
+import {offlineOwner} from './offlineAccount'
 import { supabase } from './supabase'
 import { showToast } from './toast'
 import { logError } from './logError'
@@ -21,11 +22,13 @@ const TABLE_BY_ENTITY = {
   quote: 'quotes',
   visit: 'visits',
   appointment: 'appointments',
+  checklist: 'checklists',
+  sale: 'sales',
 }
 
 // Ordem de sincronização: fazendas antes de cotações, porque uma
 // cotação pode referenciar uma fazenda que ainda não chegou ao servidor.
-const ENTITY_ORDER = { farm: 0, visit: 1, appointment: 2, quote: 3 }
+const ENTITY_ORDER = { farm: 0, visit: 1, appointment: 2, checklist: 3, quote: 4, sale: 5, sale_email: 6 }
 
 let syncing = false
 const listeners = new Set()
@@ -57,7 +60,8 @@ export async function getErrorCount() {
 // Erro "real" (o servidor respondeu recusando) não se resolve reenviando
 // o mesmo payload pra sempre.
 function isErroDeServidor(error) {
-  return !!(error && (error.code || error.status || error.hint))
+  if(!error||!navigator.onLine||/fetch|network|timeout|abort|connection/i.test(error.message||'')||[408,429,500,502,503,504].includes(Number(error.status)))return false
+  return !!(error.code||error.status||error.hint)
 }
 
 export async function getOutboxItems() {
@@ -67,7 +71,7 @@ export async function getOutboxItems() {
 // entity: 'farm' | 'quote'
 // op: 'upsert' (criação — envia a linha inteira) | 'update' (edição — envia só o que mudou)
 export async function enqueue({ entity, entityId, op, payload }) {
-  if (!TABLE_BY_ENTITY[entity]) throw new Error('Tipo de sincronização desconhecido: ' + entity)
+  if (!TABLE_BY_ENTITY[entity] && entity !== 'sale_email') throw new Error('Tipo de sincronização desconhecido: ' + entity)
   await db.outbox.add({
     entity,
     entity_id: entityId,
@@ -90,6 +94,9 @@ export async function processOutbox() {
   notify()
 
   try {
+    const {data:auth,error:authError}=await supabase.auth.getSession()
+    if(authError||!auth.session?.user?.id||auth.session.user.id!==offlineOwner())return
+    await db.outbox.where('status').equals('syncing').modify({status:'pending'})
     const pendentes = await db.outbox.where('status').anyOf('pending', 'failed').toArray()
     pendentes.sort((a, b) => {
       const ordA = ENTITY_ORDER[a.entity] ?? 9
@@ -108,7 +115,35 @@ export async function processOutbox() {
       let error = null
 
       try {
-        if (item.op === 'update') {
+        if (item.entity === 'sale') {
+          // Never overwrite an already integrated order on retry.
+          const saved = await supabase.from('sales').select('id,seller_id,source_quote_id').eq('id',item.entity_id).maybeSingle()
+          if(saved.error) throw saved.error
+          if(saved.data && (saved.data.seller_id!==payload.seller_id || saved.data.source_quote_id!==(payload.source_quote_id||null))) throw Object.assign(new Error('Pedido existente com identidade diferente'),{code:'SALE_CONFLICT'})
+          if(!saved.data){
+            if(payload.source_quote_id){
+              const q=await supabase.from('quotes').select('status').eq('id',payload.source_quote_id).single()
+              if(q.error)throw q.error
+              if(!['rascunho','enviada'].includes(q.data.status))throw Object.assign(new Error('Cotação não está disponível para conversão'),{code:'QUOTE_CONFLICT'})
+            }
+            const inserted=await supabase.from('sales').insert(payload).select('id').single()
+            if(inserted.error)throw inserted.error
+            if(!inserted.data)throw Error('Gravação de pedido não confirmada')
+          }
+          if(payload.source_quote_id){
+            const converted=await supabase.from('quotes').update({status:'convertida',converted_at:payload.created_at}).eq('id',payload.source_quote_id).in('status',['rascunho','enviada']).select('id')
+            if(converted.error)throw converted.error
+            if(!converted.data?.length){
+              const q=await supabase.from('quotes').select('status').eq('id',payload.source_quote_id).single()
+              if(q.error||q.data?.status!=='convertida')throw q.error||Object.assign(Error('Pedido registrado, conversão da cotação exige revisão'),{code:'QUOTE_CONFLICT'})
+            }
+            const local=await db.quotes_cache.get(payload.source_quote_id)
+            if(local)await db.quotes_cache.update(payload.source_quote_id,{status:'convertida',converted_at:payload.created_at,_pending:false})
+          }
+        } else if(item.entity === 'sale_email') {
+          const result=await supabase.functions.invoke('enviar-pedido-email',{body:{sale_id:item.entity_id}})
+          if(result.error||!result.data?.ok)throw result.error||Error('Notificação não confirmada')
+        } else if (item.op === 'update') {
           const res = await supabase.from(table).update(payload).eq('id', item.entity_id).select('id')
           error = res.error || (!res.data?.length ? new Error('Atualização não confirmada pelo servidor') : null)
         } else {
@@ -120,8 +155,15 @@ export async function processOutbox() {
       }
 
       if (!error) {
-        await db.outbox.delete(item._seq)
-        await marcarSincronizado(item.entity, item.entity_id)
+        await db.transaction('rw',db.outbox,async()=>{
+          if(item.entity==='sale'){
+            const existing=await db.outbox.where('entity_id').equals(item.entity_id).filter(x=>x.entity==='sale_email').first()
+            if(!existing)await db.outbox.add({entity:'sale_email',entity_id:item.entity_id,op:'notify',payload:{},status:'pending',attempts:0,created_at:new Date().toISOString()})
+          }
+          await db.outbox.delete(item._seq)
+        })
+        const remaining=await db.outbox.where('entity_id').equals(item.entity_id).filter(x=>x.entity===item.entity).count()
+        if(!remaining)await marcarSincronizado(item.entity,item.entity_id)
       } else {
         const attempts = (item.attempts || 0) + 1
         const erroDeServidor = isErroDeServidor(error)
@@ -151,7 +193,7 @@ export async function processOutbox() {
 }
 
 async function marcarSincronizado(entity, entityId) {
-  const cacheTable = ({ farm: db.farms_cache, quote: db.quotes_cache, visit: db.visits_cache, appointment: db.appointments_cache })[entity]
+  const cacheTable = ({ farm: db.farms_cache, quote: db.quotes_cache, visit: db.visits_cache, appointment: db.appointments_cache, checklist: db.checklists_cache, sale: db.sales_cache })[entity]
   if (!cacheTable) return
   const row = await cacheTable.get(entityId)
   if (row) await cacheTable.update(entityId, { _pending: false })
@@ -164,6 +206,7 @@ export function startAutoSync() {
   started = true
 
   window.addEventListener('online', () => processOutbox())
+  navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='SYNC_REQUESTED')processOutbox()})
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') processOutbox()
   })

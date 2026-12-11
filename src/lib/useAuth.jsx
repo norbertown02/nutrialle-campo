@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, createContext, useContext } from 'react'
 import { supabase } from './supabase'
+import {prepareOfflineAccount,offlineOwner} from './offlineAccount'
 
 const AuthContext = createContext(null)
 
@@ -46,13 +47,23 @@ function comTimeout(promise, ms, fallback) {
 // nome "chutado" a partir do e-mail de login, mesmo a tela já tendo
 // mostrado o nome certo segundos antes.
 const ultimoProfileConhecido = new Map()
+const PROFILE_KEY = 'nc_verified_profile_v1'
+const PROFILE_MAX_AGE = 7 * 86400000
+function readProfile(id) {
+  try { const p = JSON.parse(localStorage.getItem(PROFILE_KEY)||'null'); return p?.id===id && Date.now()-p.checkedAt < PROFILE_MAX_AGE ? p.profile : null } catch { return null }
+}
+function saveProfile(id,profile,email) { try { localStorage.setItem(PROFILE_KEY,JSON.stringify({id,profile,email,checkedAt:Date.now()})) } catch {} }
+function offlineUser(){try{const p=JSON.parse(localStorage.getItem(PROFILE_KEY)||'null');if(!p?.id||offlineOwner()!==p.id||!p.profile||Date.now()-p.checkedAt>=PROFILE_MAX_AGE)return null;return {id:p.id,email:p.email,name:escolherNomeProfile(p.profile,{email:p.email}),role:p.profile.role||p.profile.cargo||'vendedor',profile:p.profile,offline:true}}catch{return null}}
+function clearProfile() { try { localStorage.removeItem(PROFILE_KEY) } catch {} }
 
 async function montarUsuario(authUser) {
   if (!authUser) return null
+  await prepareOfflineAccount(authUser.id)
 
-  let profile = null
+  let profile = readProfile(authUser.id)
 
   try {
+    if (!navigator.onLine) return profile ? {id:authUser.id,email:authUser.email,name:escolherNomeProfile(profile,authUser),role:profile.role||profile.cargo||'vendedor',profile} : null
     const { data, error } = await comTimeout(
       supabase
         .from('profiles')
@@ -66,6 +77,7 @@ async function montarUsuario(authUser) {
     if (!error && data) {
       profile = data
       ultimoProfileConhecido.set(authUser.id, data)
+      saveProfile(authUser.id,data,authUser.email)
     }
   } catch (e) {
     console.warn('Erro ao carregar profile do usuário:', e)
@@ -85,7 +97,6 @@ async function montarUsuario(authUser) {
     role:
       profile?.role ||
       profile?.cargo ||
-      authUser?.user_metadata?.role ||
       'vendedor',
     profile,
   }
@@ -103,6 +114,7 @@ export function AuthProvider({ children }) {
 
     async function carregarSessao() {
       setLoading(true)
+      if(!navigator.onLine){const local=offlineUser();usuarioRef.current=local;setUser(local);setLoading(false);return}
 
       try {
         const resultado = await comTimeout(
@@ -115,7 +127,7 @@ export function AuthProvider({ children }) {
 
         if (resultado?.timeout) {
           console.warn('Supabase getSession demorou demais. Liberando tela.')
-          setUser(null)
+          const local=offlineUser();usuarioRef.current=local;setUser(local)
           return
         }
 
@@ -130,8 +142,9 @@ export function AuthProvider({ children }) {
           }
         } else {
           if (ativo) {
-            usuarioRef.current = null
-            setUser(null)
+            const local = !navigator.onLine ? offlineUser() : null
+            usuarioRef.current = local
+            setUser(local)
           }
         }
       } catch (err) {
@@ -152,9 +165,12 @@ export function AuthProvider({ children }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      // Run database calls after the auth callback releases its internal lock.
+      setTimeout(async () => {
       if (!ativo) return
-
+      if(event==='SIGNED_OUT' && navigator.onLine)clearProfile()
+      if(!navigator.onLine && event!=='SIGNED_OUT'){const local=offlineUser();if(local){usuarioRef.current=local;setUser(local);setLoading(false);return}}
       try {
         if (session?.user) {
           // TOKEN_REFRESHED dispara sozinho (renovação automática do
@@ -193,9 +209,13 @@ export function AuthProvider({ children }) {
           setLoading(false)
         }
       }
+      }, 0)
     })
 
+    const recheck = () => carregarSessao()
+    window.addEventListener('online',recheck)
     return () => {
+      window.removeEventListener('online',recheck)
       ativo = false
       subscription?.unsubscribe()
     }
@@ -233,7 +253,7 @@ export function AuthProvider({ children }) {
       return true
     } catch (err) {
       console.error('Erro ao fazer login:', err)
-      setError('Erro ao entrar. Tente novamente.')
+      setError(err?.message || 'Erro ao entrar. Tente novamente.')
       usuarioRef.current = null
       setUser(null)
       setLoading(false)
@@ -245,7 +265,8 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       setLoading(true)
-      await supabase.auth.signOut()
+      clearProfile()
+      await supabase.auth.signOut({ scope: 'local' })
       usuarioRef.current = null
       setUser(null)
     } catch (err) {

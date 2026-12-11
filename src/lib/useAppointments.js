@@ -19,7 +19,8 @@ export function useAppointments() {
     const load = async () => {
       try {
       const local = await db.appointments_cache.where('seller_id').equals(user.id).toArray()
-      if (active) setAppointments(local.map(fromDB))
+      if (active) {setAppointments(local.map(fromDB));setLoading(false)}
+        if(!navigator.onLine)return
       const { data, error } = await supabase.from('appointments').select('*').eq('seller_id', user.id).order('appointment_date', {ascending:true})
       if (error) { logError('appointments_load', error); return }
       const pending = await db.outbox.where('entity').equals('appointment').toArray()

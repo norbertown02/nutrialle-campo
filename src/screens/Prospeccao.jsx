@@ -27,7 +27,8 @@ export default function Prospeccao() {
   useEffect(() => { if(user?.id) carregar() }, [user])
 
   async function carregar() {
-    setLoading(true)
+    setQuotes((await db.quotes_cache.toArray()).filter(q=>q.seller_id===user.id));setLoading(false)
+    if(!navigator.onLine)return
     const { data, error } = await supabase
       .from('quotes')
       .select('*')
@@ -40,11 +41,10 @@ export default function Prospeccao() {
       const pendentes = await db.outbox.where('entity').equals('quote').toArray()
       const idsPendentes = new Set(pendentes.map(p => p.entity_id))
       const cacheAtual = await db.quotes_cache.toArray()
-      const somenteLocais = cacheAtual.filter(q => idsPendentes.has(q.id) && !data.some(d => d.id === q.id))
+      const somenteLocais = cacheAtual.filter(q => q.seller_id===user.id && idsPendentes.has(q.id))
 
-      const merged = [...somenteLocais.map(q => ({ ...q, _pending: true })), ...data]
-      await db.quotes_cache.clear()
-      await db.quotes_cache.bulkPut(merged)
+      const merged = [...somenteLocais.map(q=>({...q,_pending:true})),...data.filter(d=>!idsPendentes.has(d.id))]
+      await db.transaction('rw',db.quotes_cache,async()=>{await db.quotes_cache.bulkPut(merged)})
       setQuotes(merged)
     } else {
       const cached = await db.quotes_cache.toArray()

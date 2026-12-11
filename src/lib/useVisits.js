@@ -20,7 +20,8 @@ export function useVisits() {
     const load = async () => {
       try {
         const local = await db.visits_cache.where('seller_id').equals(user.id).toArray()
-        if (active) setVisits(local.map(fromDB))
+        if (active) {setVisits(local.map(fromDB));setLoading(false)}
+        if(!navigator.onLine)return
         const { data, error } = await supabase.from('visits').select('*').eq('seller_id', user.id).order('visit_date', { ascending: false })
         if (error) { logError('visits_load', error); return }
         const pending = await db.outbox.where('entity').equals('visit').toArray()
@@ -56,8 +57,11 @@ export function useVisits() {
     const existing=await db.visits_cache.get(id)
     if (!existing || existing.seller_id!==user.id) throw new Error('Visita não encontrada para este usuário.')
     const pending=await db.outbox.where('entity_id').equals(id).toArray()
-    if (pending.length || existing._pending) throw new Error('Aguarde a sincronização da visita antes de editar.')
-    if (!navigator.onLine) throw new Error('Conecte-se à internet para salvar a correção.')
+    const patch=visitEditPatch(data)
+    if(!navigator.onLine || pending.length || existing._pending){
+      await db.transaction('rw',db.visits_cache,db.outbox,async()=>{await db.visits_cache.update(id,{...patch,_pending:true});await db.outbox.add({entity:'visit',entity_id:id,op:'update',payload:patch,status:'pending',attempts:0,created_at:new Date().toISOString()})})
+      const local={...existing,...patch,_pending:true};setVisits(prev=>prev.map(v=>v.id===id?fromDB(local):v));return fromDB(local)
+    }
     const {data:updated,error}=await supabase.from('visits').update(visitEditPatch(data)).eq('id',id).eq('seller_id',user.id).eq('farm_id',existing.farm_id).select('*').maybeSingle()
     if(error)throw error
     if(!updated)throw new Error('Não foi possível editar esta visita. Verifique sua permissão.')

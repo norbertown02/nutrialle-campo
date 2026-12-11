@@ -152,6 +152,7 @@ export function useFarms() {
         setLoading(false)
       }
 
+      if(!navigator.onLine){setLoading(false);setRefreshing(false);return}
       // 2) Atualização silenciosa em segundo plano.
       setRefreshing(true)
       const { data, error } = await supabase
@@ -165,11 +166,10 @@ export function useFarms() {
         const pendentes = await db.outbox.where('entity').equals('farm').toArray()
         const idsPendentes = new Set(pendentes.map(p => p.entity_id))
         const cacheAtual = await db.farms_cache.toArray()
-        const somenteLocais = cacheAtual.filter(f => idsPendentes.has(f.id) && !data.some(d => d.id === f.id))
-        const merged = [...somenteLocais, ...data]
+        const somenteLocais = cacheAtual.filter(f=>idsPendentes.has(f.id))
+        const merged = [...somenteLocais,...data.filter(d=>!idsPendentes.has(d.id))]
 
-        await db.farms_cache.clear()
-        if (merged.length) await db.farms_cache.bulkPut(merged)
+        await db.transaction('rw',db.farms_cache,async()=>{await db.farms_cache.clear();if(merged.length)await db.farms_cache.bulkPut(merged)})
         if (active) setFarms(merged.map(fromDB))
       } else if (!cached.length) {
         const fallback = await db.farms_cache.orderBy('name').toArray()
