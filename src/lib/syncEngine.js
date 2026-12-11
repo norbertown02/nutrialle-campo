@@ -1,4 +1,5 @@
 import { db } from './db'
+import {offlineOwner} from './offlineAccount'
 import { supabase } from './supabase'
 import { showToast } from './toast'
 import { logError } from './logError'
@@ -93,6 +94,8 @@ export async function processOutbox() {
   notify()
 
   try {
+    const {data:auth,error:authError}=await supabase.auth.getSession()
+    if(authError||!auth.session?.user?.id||auth.session.user.id!==offlineOwner())return
     await db.outbox.where('status').equals('syncing').modify({status:'pending'})
     const pendentes = await db.outbox.where('status').anyOf('pending', 'failed').toArray()
     pendentes.sort((a, b) => {
@@ -203,6 +206,7 @@ export function startAutoSync() {
   started = true
 
   window.addEventListener('online', () => processOutbox())
+  navigator.serviceWorker?.addEventListener('message',e=>{if(e.data?.type==='SYNC_REQUESTED')processOutbox()})
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') processOutbox()
   })
