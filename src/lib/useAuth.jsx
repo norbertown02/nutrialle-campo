@@ -51,7 +51,8 @@ const PROFILE_MAX_AGE = 7 * 86400000
 function readProfile(id) {
   try { const p = JSON.parse(localStorage.getItem(PROFILE_KEY)||'null'); return p?.id===id && Date.now()-p.checkedAt < PROFILE_MAX_AGE ? p.profile : null } catch { return null }
 }
-function saveProfile(id,profile) { try { localStorage.setItem(PROFILE_KEY,JSON.stringify({id,profile,checkedAt:Date.now()})) } catch {} }
+function saveProfile(id,profile,email) { try { localStorage.setItem(PROFILE_KEY,JSON.stringify({id,profile,email,checkedAt:Date.now()})) } catch {} }
+function offlineUser(){try{const p=JSON.parse(localStorage.getItem(PROFILE_KEY)||'null');if(!p?.id||!p.profile||Date.now()-p.checkedAt>=PROFILE_MAX_AGE)return null;return {id:p.id,email:p.email,name:escolherNomeProfile(p.profile,{email:p.email}),role:p.profile.role||p.profile.cargo||'vendedor',profile:p.profile,offline:true}}catch{return null}}
 function clearProfile() { try { localStorage.removeItem(PROFILE_KEY) } catch {} }
 
 async function montarUsuario(authUser) {
@@ -74,7 +75,7 @@ async function montarUsuario(authUser) {
     if (!error && data) {
       profile = data
       ultimoProfileConhecido.set(authUser.id, data)
-      saveProfile(authUser.id,data)
+      saveProfile(authUser.id,data,authUser.email)
     }
   } catch (e) {
     console.warn('Erro ao carregar profile do usuário:', e)
@@ -111,6 +112,7 @@ export function AuthProvider({ children }) {
 
     async function carregarSessao() {
       setLoading(true)
+      if(!navigator.onLine){const local=offlineUser();usuarioRef.current=local;setUser(local);setLoading(false);return}
 
       try {
         const resultado = await comTimeout(
@@ -123,7 +125,7 @@ export function AuthProvider({ children }) {
 
         if (resultado?.timeout) {
           console.warn('Supabase getSession demorou demais. Liberando tela.')
-          setUser(null)
+          const local=offlineUser();usuarioRef.current=local;setUser(local)
           return
         }
 
@@ -138,8 +140,9 @@ export function AuthProvider({ children }) {
           }
         } else {
           if (ativo) {
-            usuarioRef.current = null
-            setUser(null)
+            const local = !navigator.onLine ? offlineUser() : null
+            usuarioRef.current = local
+            setUser(local)
           }
         }
       } catch (err) {
@@ -164,7 +167,8 @@ export function AuthProvider({ children }) {
       // Run database calls after the auth callback releases its internal lock.
       setTimeout(async () => {
       if (!ativo) return
-
+      if(event==='SIGNED_OUT' && navigator.onLine)clearProfile()
+      if(!navigator.onLine && event!=='SIGNED_OUT'){const local=offlineUser();if(local){usuarioRef.current=local;setUser(local);setLoading(false);return}}
       try {
         if (session?.user) {
           // TOKEN_REFRESHED dispara sozinho (renovação automática do
@@ -206,7 +210,10 @@ export function AuthProvider({ children }) {
       }, 0)
     })
 
+    const recheck = () => carregarSessao()
+    window.addEventListener('online',recheck)
     return () => {
+      window.removeEventListener('online',recheck)
       ativo = false
       subscription?.unsubscribe()
     }
