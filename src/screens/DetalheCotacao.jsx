@@ -2,6 +2,7 @@ import { getBagKg } from '../lib/bagWeights'
 import { useState, useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
+import { uploadQuotePdf } from '../lib/quotePdfUpload'
 import { useAuth } from '../lib/useAuth.jsx'
 import { db } from '../lib/db'
 import { showToast } from '../lib/toast'
@@ -619,15 +620,7 @@ export default function DetalheCotacao() {
       const doc = buildPDF()
       const pdfBlob = doc.output('blob')
 
-      const nomeArq = `cotacoes/cotacao_${id}_${Date.now()}.pdf`
-
-      const { error: upErr } = await supabase
-        .storage
-        .from('cotacoes')
-        .upload(nomeArq, pdfBlob, {
-          contentType: 'application/pdf',
-          upsert: true,
-        })
+      const { error: upErr, url } = await uploadQuotePdf(supabase.storage, id, pdfBlob)
 
       if (upErr) {
         showToast(
@@ -638,13 +631,6 @@ export default function DetalheCotacao() {
         )
         return
       }
-
-      const { data } = supabase
-        .storage
-        .from('cotacoes')
-        .getPublicUrl(nomeArq)
-
-      const url = data.publicUrl
 
       const msg = encodeURIComponent(
         `Olá. Segue a cotação comercial Nutrialle para análise:\n\n${url}`
@@ -733,8 +719,13 @@ export default function DetalheCotacao() {
           </div>
 
           {quote._pending && (
-            <span
+            <button
+              type="button"
+              onClick={() => navigate('/sincronizacao/recuperar')}
+              aria-label="Ver sincronização desta cotação"
               style={{
+                border: 'none',
+                cursor: 'pointer',
                 background: 'var(--amber-bg)',
                 color: 'var(--amber)',
                 borderRadius: 20,
@@ -744,8 +735,8 @@ export default function DetalheCotacao() {
                 marginRight: 6,
               }}
             >
-              sincronizando
-            </span>
+              pendente
+            </button>
           )}
 
           <span

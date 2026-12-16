@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { IconCloudOff, IconCloudUpload, IconRefresh, IconAlertCircle } from '@tabler/icons-react'
 import { useOnlineStatus } from '../lib/useOnlineStatus'
 import { onSyncChange, getPendingCount, getErrorCount, processOutbox } from '../lib/syncEngine'
 
 export default function SyncStatusBar() {
   const online = useOnlineStatus()
+  const navigate = useNavigate()
   const [pending, setPending] = useState(0)
   const [errors, setErrors] = useState(0)
 
@@ -25,14 +27,16 @@ export default function SyncStatusBar() {
   // prioridade visual — precisa de atenção, não vai se resolver sozinho.
   if (errors > 0) {
     return (
-      <div style={{
+      <button type="button" onClick={() => navigate('/sincronizacao/recuperar')} style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+        width: '100%', border: 'none', cursor: 'pointer',
         padding: '6px 12px', fontSize: 11, fontWeight: 600,
         background: 'var(--red-bg)', color: 'var(--red)',
       }}>
         <IconAlertCircle size={13} />
         {errors === 1 ? '1 registro não pôde ser enviado' : `${errors} registros não puderam ser enviados`}
-      </div>
+        <span style={{textDecoration: 'underline'}}>Ver pendências</span>
+      </button>
     )
   }
 

@@ -147,7 +147,12 @@ export default function RecuperarSincronizacao() {
     <h3>Registros na fila ({items.length})</h3>
     {items.length === 0 && <p>Não há registros na fila local desta conta neste navegador.</p>}
     {items.map(x => <div key={x._seq} className="row-item" style={{display:'block',padding:12,marginBottom:8}}>
-      <strong>{TITLES[x.entity] || x.entity}: {titleOf(x)}</strong>
+      <strong>{TITLES[x.entity] || x.entity}: {x.entity === 'quote' ? (localFarmNames[x.payload?.farm_id] || titleOf(x)) : titleOf(x)}</strong>
+      {x.entity === 'quote' && x.payload?.total != null && (
+        <div style={{fontSize:13,fontWeight:600}}>
+          {Number(x.payload.total).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}
+        </div>
+      )}
       <div style={{fontSize:12,color:'var(--text-dim)'}}>
         {x.entity === 'farm' ? safeDoc(x.payload || {}) : (x.payload?.visit_date || x.payload?.appointment_date || '')}
         {' · '} {x.status} {x.error ? ' · ' + x.error : ''}
@@ -169,7 +174,7 @@ export default function RecuperarSincronizacao() {
           </p>
           <input
             aria-label="Buscar cliente correto"
-            placeholder="Buscar cliente pelo nome ou cidade"
+            placeholder="Buscar por nome, cidade ou código NUT"
             value={quoteClientSearch[x.entity_id] || ''}
             onChange={e => { setQuoteClientSearch(prev => ({...prev,[x.entity_id]:e.target.value})); setSelectedQuoteClient(prev=>({...prev,[x.entity_id]:''})) }}
             style={{width:'100%',marginBottom:8}}
@@ -180,10 +185,10 @@ export default function RecuperarSincronizacao() {
             style={{width:'100%',marginBottom:8}} disabled={busy || farmsLoading}>
             <option value="">Selecione o cliente correto</option>
             {farms.filter(f => !f.supportOnly && (
-              [f.name,f.city,f.state].filter(Boolean).join(' ').toLowerCase()
+              [f.name,f.city,f.state,f.clientCode].filter(Boolean).join(' ').toLowerCase()
                 .includes((quoteClientSearch[x.entity_id] || '').trim().toLowerCase())
             )).slice(0,60).map(f => (
-              <option value={f.id} key={f.id}>{f.name}{f.city ? ' — ' + f.city : ''}</option>
+              <option value={f.id} key={f.id}>{f.name}{f.city ? ' — ' + f.city : ''}{f.clientCode ? ' · ' + f.clientCode : ''}</option>
             ))}
           </select>
           <button className="btn btn-primary" disabled={busy || !selectedQuoteClient[x.entity_id]}
