@@ -131,6 +131,8 @@ export function useFarms() {
   const [farms, setFarms] = useState([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [reloadKey, setReloadKey] = useState(0)
+  const refresh = useCallback(() => setReloadKey(key => key + 1), [])
 
   useEffect(() => {
     let active = true
@@ -162,14 +164,17 @@ export function useFarms() {
       if (!active) return
 
       if (!error && data) {
-        const pendentes = await db.outbox.where('entity').equals('farm').toArray()
-        const idsPendentes = new Set(pendentes.map(p => p.entity_id))
-        const cacheAtual = await db.farms_cache.toArray()
-        const somenteLocais = cacheAtual.filter(f => idsPendentes.has(f.id) && !data.some(d => d.id === f.id))
-        const merged = [...somenteLocais, ...data]
-
-        await db.farms_cache.clear()
-        if (merged.length) await db.farms_cache.bulkPut(merged)
+        const merged = await db.transaction('rw', db.farms_cache, db.outbox, async () => {
+          const pendentes = await db.outbox.where('entity').equals('farm').toArray()
+          const idsPendentes = new Set(pendentes.map(p => p.entity_id))
+          const cacheAtual = await db.farms_cache.toArray()
+          const somenteLocais = cacheAtual.filter(f => idsPendentes.has(f.id) && !data.some(d => d.id === f.id))
+          const merged = [...somenteLocais, ...data]
+          // Troca atômica do cache; preserva os clientes ainda pendentes na fila.
+          await db.farms_cache.clear()
+          if (merged.length) await db.farms_cache.bulkPut(merged)
+          return merged
+        })
         if (active) setFarms(merged.map(fromDB))
       } else if (!cached.length) {
         const fallback = await db.farms_cache.orderBy('name').toArray()
@@ -191,7 +196,7 @@ export function useFarms() {
     })
 
     return () => { active = false }
-  }, [user?.id])
+  }, [user?.id, reloadKey])
 
   const addFarm = useCallback(async (farmData) => {
     const id = crypto.randomUUID()
@@ -260,5 +265,5 @@ export function useFarms() {
 
   const getFarm = useCallback((id) => farms.find(f => f.id === id), [farms])
 
-  return { farms, loading, refreshing, addFarm, updateFarm, removeFarm, getFarm }
+  return { farms, loading, refreshing, refresh, addFarm, updateFarm, removeFarm, getFarm }
 }

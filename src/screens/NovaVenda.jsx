@@ -477,6 +477,8 @@ export default function NovaVenda() {
   const preselectedFarm = preselectedFarmId ? getFarm(preselectedFarmId) : null
 
   const [farmId, setFarmId] = useState(preselectedFarmId || '')
+  const [farmSnapshot, setFarmSnapshot] = useState(null)
+  const [needsFarmReselection, setNeedsFarmReselection] = useState(false)
   const [saleDate, setSaleDate] = useState(todayISO())
   const [deliveryDate, setDeliveryDate] = useState('')
   const [items, setItems] = useState([])
@@ -546,7 +548,16 @@ export default function NovaVenda() {
     return () => { active = false }
   }, [sourceQuoteId])
 
-  const selectedFarm = farmId ? getFarm(farmId) : preselectedFarm
+  const liveFarm = farmId ? getFarm(farmId) : null
+  // Preserve a identidade selecionada enquanto o cache é atualizado em segundo plano.
+  useEffect(() => {
+    if (liveFarm) setFarmSnapshot(liveFarm)
+  }, [liveFarm])
+  const selectedFarm = liveFarm || (farmSnapshot?.id === farmId ? farmSnapshot : null)
+  const chooseFarm = id => {
+    setFarmSnapshot(getFarm(id) || null)
+    setFarmId(id)
+  }
   const farmsDisponiveisParaVenda = farms.filter(cadastroCompletoParaVenda)
   const availableProducts = products
 
@@ -632,6 +643,7 @@ export default function NovaVenda() {
     const { error } = await addSale({
       sourceQuoteId: sourceQuoteId || null,
       farmId,
+      farmSnapshot: selectedFarm,
       saleDate,
       deliveryDate,
       items: items.map(it => ({
@@ -662,6 +674,19 @@ export default function NovaVenda() {
     })
 
     if (error) {
+      if (error.code === 'CLIENT_RESELECT_REQUIRED' || (error.code === '23503' && String(error.message || '').includes('sales_farm_id_fkey'))) {
+        setSaving(false)
+        farmsHook.refresh()
+        if (!sourceQuoteId) {
+          setNeedsFarmReselection(true)
+          setFarmId('')
+          setFarmSnapshot(null)
+          showToast('Cadastro atualizado. Selecione novamente o cliente; os dados do pedido foram mantidos.', 'error', 8000)
+        } else {
+          showToast('Cliente da cotação desatualizado. Confira a cotação original antes de converter.', 'error', 8000)
+        }
+        return
+      }
       // A restrição única no banco impede que a mesma cotação gere duas vendas.
       if (sourceQuoteId && error.code === '23505') {
         showToast('Esta cotação já originou uma venda. Confira os pedidos antes de tentar novamente.', 'error', 8000)
@@ -721,7 +746,7 @@ export default function NovaVenda() {
           Produtos, quantidades e preços importados da cotação. Preencha os campos faltantes antes de salvar.
         </div>
       )}
-      {!preselectedFarm && !sourceQuoteId ? (
+      {(!preselectedFarm || needsFarmReselection) && !sourceQuoteId ? (
         <>
           <div className="section-label">Fazenda</div>
           {farmsDisponiveisParaVenda.length === 0 ? (
@@ -736,7 +761,7 @@ export default function NovaVenda() {
               <FarmSearchSelect
                 farms={farmsDisponiveisParaVenda}
                 value={farmId}
-                onChange={setFarmId}
+                onChange={chooseFarm}
               />
             </div>
           )}
