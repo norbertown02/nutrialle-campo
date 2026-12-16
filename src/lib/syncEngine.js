@@ -110,7 +110,7 @@ export async function processOutbox() {
       try {
         if (item.op === 'update') {
           const res = await supabase.from(table).update(payload).eq('id', item.entity_id).select('id')
-          error = res.error || (!res.data?.length ? new Error('Atualização não confirmada pelo servidor') : null)
+          error = res.error || (!res.data?.length ? Object.assign(new Error(item.entity === 'farm' ? 'Cadastro de cliente não encontrado ou sem permissão para editar. A alteração continua na fila de recuperação.' : 'Atualização não confirmada pelo servidor'), { code: 'ROW_NOT_VISIBLE' }) : null)
         } else {
           const res = await supabase.from(table).upsert(payload, { onConflict: 'id' }).select('id')
           error = res.error || (!res.data?.length ? new Error('Gravação não confirmada pelo servidor') : null)

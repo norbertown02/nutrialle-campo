@@ -8,7 +8,7 @@
     "build": "node --test tests/store-visit-report.test.mjs && node --test tests/acompanhamento-tecnico.test.mjs && node --test tests/visit-edit.test.mjs && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test tests/client-name.test.mjs tests/sale-farm.test.mjs tests/quote-pdf-upload.test.mjs"
+    "test": "node --test tests/client-name.test.mjs tests/sale-farm.test.mjs tests/quote-pdf-upload.test.mjs tests/farm-search.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.106.2",
