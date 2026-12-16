@@ -3,6 +3,7 @@ import { db } from './db'
 import { enqueue } from './syncEngine'
 import { useAuth } from './useAuth.jsx'
 import { supabase } from './supabase'
+import { mergeFarmCache } from './farmSearch'
 import { normalizeClientName, normalizeProducerName } from './clientName'
 
 function fromDB(row) {
@@ -14,6 +15,8 @@ function fromDB(row) {
     supportOnly: !!row.support_only,
     clientCode: row.client_code,
     name: normalizeClientName(row.name),
+    searchAliases: row.search_aliases || [],
+    unavailable: !!row._unavailable,
     ownerRole: row.owner_role,
     phone: row.phone,
     email: row.email,
@@ -123,7 +126,7 @@ const FARM_COLUMNS = [
   'segment','herd_size','production','area','status','has_checklist','client_since',
   'created_at','updated_at','cpf_cnpj','ie','cad_pro','doc_tipo','cpf','cnpj',
   'cadpro_1','cadpro_2','cadpro_3','owner','prospect','notes','marca_atual',
-  'ultra_sync_status','ultra_error','ultra_partner_id'
+  'ultra_sync_status','ultra_error','ultra_partner_id','search_aliases'
 ].join(',')
 
 export function useFarms() {
@@ -133,6 +136,17 @@ export function useFarms() {
   const [refreshing, setRefreshing] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const refresh = useCallback(() => setReloadKey(key => key + 1), [])
+
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === 'visible' && navigator.onLine) refresh() }
+    const onOnline = () => refresh()
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', onOnline)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', onOnline)
+    }
+  }, [refresh])
 
   useEffect(() => {
     let active = true
@@ -166,10 +180,8 @@ export function useFarms() {
       if (!error && data) {
         const merged = await db.transaction('rw', db.farms_cache, db.outbox, async () => {
           const pendentes = await db.outbox.where('entity').equals('farm').toArray()
-          const idsPendentes = new Set(pendentes.map(p => p.entity_id))
           const cacheAtual = await db.farms_cache.toArray()
-          const somenteLocais = cacheAtual.filter(f => idsPendentes.has(f.id) && !data.some(d => d.id === f.id))
-          const merged = [...somenteLocais, ...data]
+          const merged = mergeFarmCache(data, cacheAtual, pendentes, data.length < 1000)
           // Troca atômica do cache; preserva os clientes ainda pendentes na fila.
           await db.farms_cache.clear()
           if (merged.length) await db.farms_cache.bulkPut(merged)

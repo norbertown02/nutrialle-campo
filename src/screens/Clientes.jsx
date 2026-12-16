@@ -5,6 +5,7 @@ import {
   IconUsersGroup, IconCheck, IconClock, IconCloudUpload, IconLoader2, IconAlertTriangle
 } from '@tabler/icons-react'
 import { useFarms } from '../lib/useFarms'
+import { matchesFarmSearch } from '../lib/farmSearch'
 import { useConfig } from '../lib/useConfig'
 
 const SEGMENT_TABS = [
@@ -37,7 +38,8 @@ function LoadingClients() {
 }
 
 export default function Clientes() {
-  const { farms, loading, refreshing } = useFarms()
+  const { farms: allFarms, loading, refreshing, refresh } = useFarms()
+  const farms = allFarms.filter(f => !f.unavailable)
   const { SEGMENTS, SEGMENT_COLORS } = useConfig()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
@@ -47,13 +49,7 @@ export default function Clientes() {
   if (segment === 'assistidas') filtered = filtered.filter(f => Boolean(f.parentStoreId))
   else if (segment !== 'todos') filtered = filtered.filter(f => f.segment === segment)
   if (search.trim()) {
-    const q = search.toLowerCase().trim()
-    filtered = filtered.filter(f =>
-      (f.name || '').toLowerCase().includes(q) ||
-      (f.owner && f.owner.toLowerCase().includes(q)) ||
-      (f.city && f.city.toLowerCase().includes(q)) ||
-      (f.parentStoreId && (farms.find(loja => loja.id === f.parentStoreId)?.name || '').toLowerCase().includes(q))
-    )
+    filtered = filtered.filter(f => matchesFarmSearch(f, search, farms.find(loja => loja.id === f.parentStoreId)?.name))
   }
 
   const isEmpty = !loading && farms.length === 0
@@ -73,6 +69,7 @@ export default function Clientes() {
               ? 'Cadastre seu primeiro cliente para começar'
               : `${farms.length} cadastros · ${numLojas} ${numLojas === 1 ? 'loja' : 'lojas'} · ${numAssistidas} ${numAssistidas === 1 ? 'fazenda assistida' : 'fazendas assistidas'}${refreshing ? ' · atualizando...' : ''}`}
         </p>
+        <button type="button" className="btn btn-ghost" disabled={refreshing} onClick={refresh} style={{marginTop:8}}>{refreshing ? 'Atualizando carteira...' : 'Atualizar carteira'}</button>
       </div>
 
       {!loading && clientesDocumentoInvalido > 0 && (
@@ -121,7 +118,7 @@ export default function Clientes() {
           <div style={{ position: 'relative', marginBottom: 12 }}>
             <IconSearch size={16} style={{ position: 'absolute', left: 12, top: 13, color: 'var(--text-faint)' }} />
             <input
-              placeholder="Buscar fazenda, produtor ou cidade"
+              placeholder="Buscar fazenda, produtor, cidade ou código"
               value={search}
               onChange={e => setSearch(e.target.value)}
               style={{

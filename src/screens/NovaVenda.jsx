@@ -5,6 +5,7 @@ import {
   IconAlertTriangle, IconReceipt, IconSearch, IconChevronDown
 } from '@tabler/icons-react'
 import { useFarms } from '../lib/useFarms'
+import { matchesFarmSearch } from '../lib/farmSearch'
 import { isBrazilianCountry, countryName } from '../components/CountrySelector'
 import { useSales } from '../lib/useSales'
 import { useProducts } from '../lib/useProducts'
@@ -82,25 +83,7 @@ function FarmSearchSelect({ farms, value, onChange }) {
     if (!open) setQuery(selected?.name || '')
   }, [value, selected?.name, open])
 
-  const normalizedQuery = normalizeSearch(query)
-  const filtered = normalizedQuery
-    ? farms.filter(f => {
-        const haystack = normalizeSearch(
-          [
-            f.name,
-            f.owner_name,
-            f.owner,
-            f.city,
-            f.state,
-            f.client_code,
-            f.cpf_cnpj,
-            f.cpf,
-            f.cnpj
-          ].filter(Boolean).join(' ')
-        )
-        return haystack.includes(normalizedQuery)
-      })
-    : farms
+  const filtered = farms.filter(f => matchesFarmSearch(f, query))
 
   const visible = filtered.slice(0, 30)
 
@@ -229,7 +212,7 @@ function FarmSearchSelect({ farms, value, onChange }) {
                     {farm.name}
                   </div>
                   <div style={{ fontSize: 10, color: 'var(--text-faint)', marginTop: 2 }}>
-                    {[farm.city, farm.state, farm.client_code ? `Cód. ${farm.client_code}` : null].filter(Boolean).join(' · ')}
+                    {[farm.city, farm.state, farm.clientCode ? `Cód. ${farm.clientCode}` : null].filter(Boolean).join(' · ')}
                   </div>
                 </div>
                 {farm.id === value ? <IconCheck size={14} style={{ color: 'var(--orange)', flexShrink: 0 }} /> : null}
@@ -430,6 +413,7 @@ function ProductSearchSelect({ products, value, onChange }) {
 function pendenciasCadastroParaVenda(farm) {
   if (!farm) return ['Selecione um cliente.']
   const pendencias = []
+  if (farm.unavailable) pendencias.push('Cadastro desatualizado; atualize a carteira e selecione novamente o cliente.')
   if (farm.supportOnly) pendencias.push('Esta fazenda é atendida por loja; selecione o cliente comprador.')
   if (farm.prospect) pendencias.push('Cadastro marcado como prospecto; conclua a ativação do cliente.')
   if (String(farm.name || '').trim().length < 3) pendencias.push('Nome do cliente não informado.')
