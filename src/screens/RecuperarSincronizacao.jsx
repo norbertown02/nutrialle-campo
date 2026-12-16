@@ -4,6 +4,7 @@ import { useAuth } from '../lib/useAuth.jsx'
 import { db } from '../lib/db'
 import { getOutboxItems, processOutbox } from '../lib/syncEngine'
 import { useFarms } from '../lib/useFarms'
+import { matchesFarmSearch } from '../lib/farmSearch'
 import { supabase } from '../lib/supabase'
 
 const TITLES = { farm: 'Cliente', visit: 'Visita', appointment: 'Compromisso', quote: 'Cotação' }
@@ -184,10 +185,7 @@ export default function RecuperarSincronizacao() {
             onChange={e => setSelectedQuoteClient(prev=>({...prev,[x.entity_id]:e.target.value}))}
             style={{width:'100%',marginBottom:8}} disabled={busy || farmsLoading}>
             <option value="">Selecione o cliente correto</option>
-            {farms.filter(f => !f.supportOnly && (
-              [f.name,f.city,f.state,f.clientCode].filter(Boolean).join(' ').toLowerCase()
-                .includes((quoteClientSearch[x.entity_id] || '').trim().toLowerCase())
-            )).slice(0,60).map(f => (
+            {farms.filter(f => !f.supportOnly && !f.unavailable && matchesFarmSearch(f, quoteClientSearch[x.entity_id])).slice(0,60).map(f => (
               <option value={f.id} key={f.id}>{f.name}{f.city ? ' — ' + f.city : ''}{f.clientCode ? ' · ' + f.clientCode : ''}</option>
             ))}
           </select>

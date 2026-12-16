@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/useAuth.jsx'
 import { useFarms } from '../lib/useFarms'
+import { matchesFarmSearch } from '../lib/farmSearch'
 import { useProducts } from '../lib/useProducts'
 import { useOnlineStatus } from '../lib/useOnlineStatus'
 import { showToast } from '../lib/toast'
@@ -24,7 +25,7 @@ export default function NovaCotacao() {
   const { user } = useAuth()
   const online = useOnlineStatus()
 
-  const { farms } = useFarms()
+  const { farms, refresh, refreshing } = useFarms()
   const { products, paymentTerms, offline: produtosOffline } = useProducts()
   const [farmSel, setFarmSel] = useState(params.get('farm') || '')
   const [buscaFarm, setBuscaFarm] = useState('')
@@ -53,10 +54,7 @@ export default function NovaCotacao() {
     if (!aindaValido) setPagamento(paymentTerms[0].id)
   }, [paymentTerms])
 
-  const farmsFiltradas = farms.filter(f => !f.supportOnly && (
-    f.name?.toLowerCase().includes(buscaFarm.toLowerCase()) ||
-    f.city?.toLowerCase().includes(buscaFarm.toLowerCase())
-  )).slice(0, 8)
+  const farmsFiltradas = farms.filter(f => !f.supportOnly && !f.unavailable && matchesFarmSearch(f, buscaFarm)).slice(0, 8)
 
   const prodsFiltrados = products.filter(p =>
     p.name?.toLowerCase().includes(buscaProd.toLowerCase())
@@ -107,6 +105,12 @@ export default function NovaCotacao() {
   const validUntil = new Date(Date.now() + 10*86400000).toISOString().split('T')[0]
 
   async function salvar(status = 'rascunho') {
+    if (!farm || farm.unavailable) {
+      showToast('Cadastro desatualizado. Selecione novamente o cliente; os produtos serão mantidos.', 'error', 7000)
+      setStepFarm(true)
+      refresh()
+      return
+    }
     if (farm?.supportOnly) {
       showToast('Esta fazenda recebe suporte via loja. Para cotar produtos, selecione a loja compradora.', 'error', 7000)
       return
@@ -163,8 +167,9 @@ export default function NovaCotacao() {
         <div style={{fontWeight:600,marginBottom:12}}>Para qual cliente?</div>
         <div style={{position:'relative',marginBottom:12}}>
           <IconSearch size={14} style={{position:'absolute',left:10,top:'50%',transform:'translateY(-50%)',color:'var(--text-faint)'}}/>
-          <input value={buscaFarm} onChange={e=>setBuscaFarm(e.target.value)} placeholder="Buscar fazenda ou lead..." style={{width:'100%',paddingLeft:32}}/>
+          <input value={buscaFarm} onChange={e=>setBuscaFarm(e.target.value)} placeholder="Buscar fazenda, cidade ou código..." style={{width:'100%',paddingLeft:32}}/>
         </div>
+        <button type="button" className="btn btn-ghost" onClick={refresh} disabled={refreshing} style={{marginBottom:10}}>{refreshing ? 'Atualizando...' : 'Atualizar carteira'}</button>
         <div style={{marginBottom:16}}>
           {farmsFiltradas.map(f => (
             <div key={f.id} onClick={() => { setFarmSel(f.id); setStepFarm(false) }}
@@ -173,6 +178,7 @@ export default function NovaCotacao() {
               <div style={{fontSize:11,color:'var(--text-faint)',marginTop:2,display:'flex',gap:8}}>
                 <span style={{textTransform:'capitalize'}}>{f.segment}</span>
                 {f.city && <span>· {f.city}{f.state ? `/${f.state}` : ''}</span>}
+                {f.clientCode && <span>· {f.clientCode}</span>}
                 {f.prospect && <span style={{color:'var(--amber)'}}>· Prospecto</span>}
               </div>
             </div>
