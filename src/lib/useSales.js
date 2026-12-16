@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from './useAuth.jsx'
 import { supabase } from './supabase'
 import { db } from './db'
+import { resolveSaleFarm, isFarmForeignKeyError } from './saleFarm'
 
 function fromDB(row) {
   if (!row) return null
@@ -100,9 +101,17 @@ export function useSales() {
   }, [user?.id])
 
   const addSale = useCallback(async (saleData) => {
+    let farmId
+    let snapshot
+    try {
+      snapshot = saleData.farmSnapshot || await db.farms_cache.get(saleData.farmId)
+      farmId = await resolveSaleFarm(supabase, saleData.farmId, snapshot, saleData.sourceQuoteId)
+    } catch (error) {
+      return { error }
+    }
     const item = {
       id: 's' + Date.now(),
-      farm_id: saleData.farmId,
+      farm_id: farmId,
       source_quote_id: saleData.sourceQuoteId || null,
       sale_date: saleData.saleDate,
       delivery_date: saleData.deliveryDate || null,
@@ -123,7 +132,20 @@ export function useSales() {
       integration_status: saleData.foreign ? 'exportacao_pendente' : 'pendente',
       created_at: new Date().toISOString(),
     }
-    const { error } = await supabase.from('sales').insert(item)
+    let { error } = await supabase.from('sales').insert(item)
+    // Se o cadastro mudou entre a consulta e o INSERT, a FK garante que
+    // nenhuma venda foi criada. Podemos tentar uma vez com o mesmo ID de venda.
+    if (isFarmForeignKeyError(error)) {
+      try {
+        const currentId = await resolveSaleFarm(supabase, saleData.farmId, snapshot, saleData.sourceQuoteId)
+        if (currentId !== item.farm_id) {
+          item.farm_id = currentId
+          ;({ error } = await supabase.from('sales').insert(item))
+        }
+      } catch (resolutionError) {
+        return { error: resolutionError }
+      }
+    }
     if (!error) {
       await db.sales_cache.put(item)
       setSales(prev => [fromDB(item), ...prev])
