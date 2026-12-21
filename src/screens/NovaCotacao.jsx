@@ -1,5 +1,5 @@
 import { getBagKg } from '../lib/bagWeights'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../lib/useAuth.jsx'
 import { useFarms } from '../lib/useFarms'
@@ -36,6 +36,8 @@ export default function NovaCotacao() {
   const [notes, setNotes] = useState('')
   const [salvando, setSalvando] = useState(false)
   const [stepFarm, setStepFarm] = useState(!params.get('farm'))
+  const savingRef = useRef(false)
+  const quoteIdRef = useRef(crypto.randomUUID())
 
   useEffect(() => {
     if (params.get('farm')) {
@@ -115,45 +117,56 @@ export default function NovaCotacao() {
       showToast('Esta fazenda recebe suporte via loja. Para cotar produtos, selecione a loja compradora.', 'error', 7000)
       return
     }
-    if (!farmSel || items.length === 0 || !pagamento || salvando) return
+    if (!farmSel || items.length === 0 || !pagamento || salvando || savingRef.current) return
+    savingRef.current = true
     setSalvando(true)
 
-    const id = crypto.randomUUID()
-    const payload = {
-      id,
-      farm_id: farmSel,
-      seller_id: user?.id,
-      items: items.map(it => ({
-        product_id: it.product_id,
-        product_name: it.product_name,
-        unit: 'kg',
-        unit_price: Number(it.unit_price),
-        bag_kg: getBagKg(it.product_name, products.find(p => p.id === it.product_id)?.bag_kg, it.bag_kg),
-        price_kg: Number(it.price_kg || 0),
-        quantity: Number(it.quantity),
-        discount: Number(it.discount),
-        subtotal: it.subtotal,
-      })),
-      payment_term: pagamento,
-      frete,
-      frete_label: (() => { const f = FRETES.find(f => f.value === frete); return f ? `${f.label} - ${f.desc}` : frete })(),
-      payment_term_label: paymentTerms.find(p => p.id === pagamento)?.label || '',
-      total,
-      status,
-      needs_approval: temDesconto,
-      valid_until: validUntil,
-      notes,
-      created_at: new Date().toISOString(),
+    try {
+      // O ID nasce uma única vez por formulário. Mesmo que um evento seja
+      // repetido pelo navegador ou pela sincronização, o banco recebe upsert
+      // da mesma cotação em vez de criar cópias com IDs diferentes.
+      const id = quoteIdRef.current
+      const payload = {
+        id,
+        farm_id: farmSel,
+        seller_id: user?.id,
+        items: items.map(it => ({
+          product_id: it.product_id,
+          product_name: it.product_name,
+          unit: 'kg',
+          unit_price: Number(it.unit_price),
+          bag_kg: getBagKg(it.product_name, products.find(p => p.id === it.product_id)?.bag_kg, it.bag_kg),
+          price_kg: Number(it.price_kg || 0),
+          quantity: Number(it.quantity),
+          discount: Number(it.discount),
+          subtotal: it.subtotal,
+        })),
+        payment_term: pagamento,
+        frete,
+        frete_label: (() => { const f = FRETES.find(f => f.value === frete); return f ? `${f.label} - ${f.desc}` : frete })(),
+        payment_term_label: paymentTerms.find(p => p.id === pagamento)?.label || '',
+        total,
+        status,
+        needs_approval: temDesconto,
+        valid_until: validUntil,
+        notes,
+        created_at: new Date().toISOString(),
+      }
+
+      // Grava local primeiro (não depende de rede) para nunca perder a
+      // cotação, e só então tenta enviar ao Supabase — online, sincroniza
+      // em segundos; offline, fica na fila e envia sozinha depois.
+      await db.quotes_cache.put({ ...payload, _pending: true })
+      await enqueue({ entity: 'quote', entityId: id, op: 'upsert', payload })
+
+      navigate(`/prospeccao/${id}`)
+    } catch (error) {
+      console.error('Erro ao salvar cotação:', error)
+      showToast('Não foi possível salvar a cotação. Tente novamente.', 'error', 7000)
+    } finally {
+      savingRef.current = false
+      setSalvando(false)
     }
-
-    // Grava local primeiro (não depende de rede) para nunca perder a
-    // cotação, e só então tenta enviar ao Supabase — online, sincroniza
-    // em segundos; offline, fica na fila e envia sozinha depois.
-    await db.quotes_cache.put({ ...payload, _pending: true })
-    await enqueue({ entity: 'quote', entityId: id, op: 'upsert', payload })
-
-    navigate(`/prospeccao/${id}`)
-    setSalvando(false)
   }
 
   // STEP 1 — selecionar fazenda
